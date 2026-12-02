@@ -220,6 +220,21 @@ _ood_keep=()
 for _v in \$(compgen -v | grep -E '^(SBATCH|SALLOC|SRUN|SQUEUE|SINFO|SACCT|SCONTROL|SPRIO|SSHARE|SSTAT)_' | grep -v -E '^(SBATCH_EXPORT|SALLOC_EXPORT|SRUN_EXPORT_ENV|SBATCH_GET_USER_ENV)\$'); do
   _ood_keep+=("\$_v=\${!_v}")
 done
+# --export=NAME (a name without a value) means "NAME as it is set here": take
+# it from this terminal, as the cluster's sbatch does.
+for ((_i = 1; _i <= \$#; _i++)); do
+  _a="\${!_i}"
+  case "\$_a" in
+    --export=*) _l="\${_a#--export=}" ;;
+    --export) _j=\$((_i + 1)); _l="\${!_j:-}" ;;
+    --) break ;;
+    *) continue ;;
+  esac
+  IFS=, read -ra _names <<< "\$_l"
+  for _n in "\${_names[@]}"; do
+    [[ "\$_n" =~ ^[A-Za-z_][A-Za-z0-9_]*\$ && "\$_n" != ALL && "\$_n" != NONE && "\$_n" != NIL && -n "\${!_n+x}" ]] && _ood_keep+=("\$_n=\${!_n}")
+  done
+done
 exec env -i "\${_ood_env[@]}" "\${_ood_keep[@]}" "$bindir/$cmd" "\$@"
 EOF
     chmod 755 "$dir/bin/$cmd"

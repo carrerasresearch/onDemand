@@ -94,17 +94,24 @@ case "${OOD_APP:-}" in
     # Envs made in the Jupyter app before lived in $w/dot-conda/envs, mounted
     # as ~/.conda/envs. Conda envs only work at the path they were made for,
     # so link them there (when the name is free).
+    # If another env has the name there, the app's env is mounted over it
+    # inside the image, as in the app.
     for e in "$w"/dot-conda/envs/*/conda-meta; do
       [[ -d "$e" ]] || continue
       e="${e%/conda-meta}"
-      [[ -e "$HOME/.conda/envs/${e##*/}" || -L "$HOME/.conda/envs/${e##*/}" ]] || ln -s "$e" "$HOME/.conda/envs/${e##*/}"
+      if [[ -e "$HOME/.conda/envs/${e##*/}" || -L "$HOME/.conda/envs/${e##*/}" ]]; then
+        [[ "$(readlink -f "$HOME/.conda/envs/${e##*/}")" != "$(readlink -f "$e")" && -d "$HOME/.conda/envs/${e##*/}" ]] &&
+          binds+=("$e:$HOME/.conda/envs/${e##*/}")
+      else
+        ln -s "$e" "$HOME/.conda/envs/${e##*/}"
+      fi
     done
     binds+=("$w/dot-conda/condarc:$HOME/.condarc")
     envs+=(PYTHONUSERBASE="$w/python-libs" CONDA_ENVS_PATH="$HOME/.conda/envs:/opt/conda/envs:$w/conda-envs"
            JUPYTER_DATA_DIR="$w/jupyter-data" R_LIBS_USER="$w/R/user-libs")
     inner_path="$inner_path:/opt/cellranger:/opt/cellranger-arc:/opt/cellranger-9.0.1:/opt/cellranger-arc-2.0.2:/opt/conda/bin"
     envs+=(PATH="$inner_path")
-    launcher=(bash --norc -c 'source /opt/conda/etc/profile.d/conda.sh && conda activate "$0" && exec "$@"' "${conda_env:-jlab-env}")
+    launcher=(bash --norc -c 'source /opt/conda/etc/profile.d/conda.sh && conda activate "$0" && exec "$@"' "${conda_env:-/opt/conda/envs/jlab-env}")
     ;;
   rstudio)
     [[ -z "$conda_env" ]] || die "--env is for the Jupyter images"
