@@ -124,7 +124,10 @@ def capture(mod, outdir):
 # "module<TAB>ok" or "module<TAB>broken<TAB>reason".
 CHECK = r'''
 # stdin: module<TAB>ld<TAB>path<TAB>flags<TAB>exe exe ...; stdout: module<TAB>exe<TAB>ok|bad<TAB>reason
+# (No field may be empty: tab is whitespace for read, so empty fields would shift the rest.)
 while IFS=$'\t' read -r mod ld mpath flags exes; do
+  [[ "$ld" == "-" ]] && ld=""
+  [[ "$mpath" == "-" ]] && mpath=""
   for e in $exes; do
     bad=""
     hdr=$(head -c 4 "$e" 2>/dev/null | od -An -c | tr -d ' ')
@@ -155,9 +158,12 @@ def check_image(image, captured, outdir):
     for m, (ld, mp, exes) in captured.items():
         env = (outdir / "env" / f"{m}.env").read_text()
         flags = " ".join(f for f, var in (("perl5lib", "PERL5LIB"), ("pythonpath", "PYTHONPATH")) if f"PREPEND {var}=" in env)
-        rows += f"{m}\t{ld}\t{mp}\t{flags or '-'}\t{' '.join(exes)}\n"
+        rows += f"{m}\t{ld or '-'}\t{mp or '-'}\t{flags or '-'}\t{' '.join(exes)}\n"
     p = subprocess.run(["singularity", "exec", "--cleanenv", "-B", "/opt/software", "-B", "/opt/ohpc", image,
                         "bash", "-c", CHECK], input=rows, capture_output=True, text=True, timeout=7200)
+    # A failed run must not be published as "no module works in this image".
+    if p.returncode != 0 or not p.stdout.strip():
+        raise RuntimeError(f"{image}: the check did not run (rc {p.returncode}): {p.stderr[-800:]}")
     good, bad = {}, {}
     for line in p.stdout.splitlines():
         f = line.split("\t")

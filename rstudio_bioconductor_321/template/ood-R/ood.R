@@ -66,7 +66,7 @@ ood_reinstall_packages <- function(from = NULL, ncpus = NULL, dry_run = FALSE, a
             ifelse(grepl("^Bioconductor", todo[, "Repository"]) | !is.na(todo[, "biocViews"]), "Bioconductor",
             ifelse(is.na(todo[, "Repository"]), "unknown", "CRAN")))
   plan <- data.frame(package = rownames(todo), origin = origin, old_version = todo[, "Version"],
-                     status = "to install", stringsAsFactors = FALSE, row.names = NULL)
+                     status = rep("to install", nrow(todo)), stringsAsFactors = FALSE, row.names = NULL)
   if (!nrow(plan)) {
     message(sprintf("Nothing to do: all %d packages of %s are already available.", nrow(old), lib))
     return(invisible(plan))

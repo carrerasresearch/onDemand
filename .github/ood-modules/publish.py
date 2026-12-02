@@ -8,6 +8,7 @@ OnDemand apps use), then writes, as the nodes see them:
   MODULEPATH/ood/conda.lua      conda-forge conda for the envs in ~/.conda/envs
   ROOT/bin/ood-exec, ood-run, ood-shell; bin/<app>/python, Rscript, ... (run in the image)
   ROOT/lib/ood_slurm.sh         the cluster's Slurm inside the images (from .github/ood-checks)
+  ROOT/lib/ood-shell.rc         start-up file of ood-shell's shell
   ROOT/R/Rprofile.site, R/ood.R the RStudio app's R profile and helpers
   ROOT/catalog.tsv, README.md
 
@@ -153,9 +154,14 @@ Before running an env's programs in a job, clear libraries other modules set:
 depends_on("Miniconda3/24.7.1-0")
 setenv("CONDARC", pathJoin(root, "conda", "condarc"))
 local home = os.getenv("HOME")
-setenv("CONDA_ENVS_PATH", pathJoin(home, ".conda", "envs") .. ":" .. pathJoin(home, "jupyterlab_ood", "conda-envs") .. ":" .. pathJoin(home, "jupyterlab_ood", "dot-conda", "envs"))
+setenv("CONDA_ENVS_PATH", pathJoin(home, ".conda", "envs") .. ":" .. pathJoin(home, "jupyterlab_ood", "conda-envs"))
 if (mode() == "load") then
-  execute{{cmd = 'source "$EBROOTMINICONDA3/etc/profile.d/conda.sh"', modeA = {{"load"}}}}
+  -- Envs the Jupyter app made before lived in jupyterlab_ood/dot-conda/envs,
+  -- mounted as ~/.conda/envs: link them there, the path they were made for.
+  execute{{cmd = 'source "$EBROOTMINICONDA3/etc/profile.d/conda.sh"; mkdir -p "$HOME/.conda/envs"; '
+               .. 'for e in "$HOME"/jupyterlab_ood/dot-conda/envs/*/conda-meta; do [ -d "$e" ] || continue; e="${{e%/conda-meta}}"; '
+               .. '[ -e "$HOME/.conda/envs/${{e##*/}}" ] || [ -L "$HOME/.conda/envs/${{e##*/}}" ] || ln -s "$e" "$HOME/.conda/envs/${{e##*/}}"; done',
+          modeA = {{"load"}}}}
 end
 """
 
@@ -195,6 +201,7 @@ def build(repo, dest, modulepath, out):
     files["root/conda/condarc"] = CONDARC
     for f in ("ood-exec", "ood-run", "ood-shell"):
         files[f"root/bin/{f}"] = (HERE / f).read_text()
+    files["root/lib/ood-shell.rc"] = (HERE / "ood-shell.rc").read_text()
     files["root/lib/ood_slurm.sh"] = (repo / ".github/ood-checks/ood_slurm.sh").read_text()
     files["root/R/Rprofile.site"] = (repo / "rstudio_bioconductor_321/template/ood-R/Rprofile.site").read_text()
     files["root/R/ood.R"] = (repo / "rstudio_bioconductor_321/template/ood-R/ood.R").read_text()

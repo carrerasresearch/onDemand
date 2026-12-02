@@ -39,6 +39,7 @@ init="$(sed "s#@MP@#$(printf '%q' "$OOD_MODULEPATH")#g" <<'EOF'
 # This node's own Lmod: jobs inherit the submitting shell's, and the CentOS
 # login node's Lmod does not run on the Ubuntu nodes. One ood app module at a time.
 unset -f module ml 2>/dev/null; source /etc/profile.d/lmod.sh >/dev/null 2>&1
+[[ "$(type -t module)" == function ]] || source /opt/ohpc/admin/lmod/lmod/init/bash >/dev/null 2>&1   # (the CentOS nodes' lmod.sh does nothing in jobs)
 [[ ":$MODULEPATH:" == *:@MP@:* ]] || module use @MP@
 _ood_loaded="$(module -t list 2>&1 | grep '^ood/' | grep -v '^ood/conda')"
 [[ -z "$_ood_loaded" ]] || module -q unload $_ood_loaded

@@ -1,0 +1,12 @@
+# ood-shell.rc - start-up file of the shell `ood-shell` opens inside an image.
+# Your own ~/.bashrc first; then the module's environment again on top, because
+# a `conda init` block there would otherwise leave you in "base" (without the
+# image's packages).
+_ood_prefix="${CONDA_PREFIX:-}"
+[ -f ~/.bashrc ] && . ~/.bashrc
+if [ -n "$_ood_prefix" ] && [ -r /opt/conda/etc/profile.d/conda.sh ] && [ "${CONDA_PREFIX:-}" != "$_ood_prefix" ]; then
+  . /opt/conda/etc/profile.d/conda.sh
+  while [ "${CONDA_SHLVL:-0}" -gt 0 ]; do conda deactivate; done
+  conda activate "$_ood_prefix"
+fi
+unset _ood_prefix

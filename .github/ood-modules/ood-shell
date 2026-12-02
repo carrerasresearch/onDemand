@@ -27,16 +27,18 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$mod" ]] || die "no ood module: module load ood/jupyter (or pass --module ood/jupyter)"
 if [[ -n "${SLURM_JOB_ID:-}" && ${#sr[@]} -eq 0 && ! -d /.singularity.d && "$mod" == "${OOD_MODULE:-}" ]]; then
-  exec "$OOD_ROOT/bin/ood-exec" ${envopt[@]+"${envopt[@]}"} bash -l
+  exec "$OOD_ROOT/bin/ood-exec" ${envopt[@]+"${envopt[@]}"} bash --rcfile "$OOD_ROOT/lib/ood-shell.rc" -i
 fi
+envq=""; [[ ${#envopt[@]} -eq 0 ]] || envq="$(printf '%q ' "${envopt[@]}")"   # (printf %q without arguments prints '')
 inner="$(sed "s#@MP@#$(printf '%q' "$OOD_MODULEPATH")#g" <<'EOF'
 # This node's own Lmod: jobs inherit the submitting shell's, and the CentOS
 # login node's Lmod does not run on the Ubuntu nodes. One ood app module at a time.
 unset -f module ml 2>/dev/null; source /etc/profile.d/lmod.sh >/dev/null 2>&1
+[[ "$(type -t module)" == function ]] || source /opt/ohpc/admin/lmod/lmod/init/bash >/dev/null 2>&1   # (the CentOS nodes' lmod.sh does nothing in jobs)
 [[ ":$MODULEPATH:" == *:@MP@:* ]] || module use @MP@
 _ood_loaded="$(module -t list 2>&1 | grep '^ood/' | grep -v '^ood/conda')"
 [[ -z "$_ood_loaded" ]] || module -q unload $_ood_loaded
 EOF
 )
-module load $(printf '%q' "$mod") && exec ood-exec $(printf '%q ' ${envopt[@]+"${envopt[@]}"}) bash -l"
+module load $(printf '%q' "$mod") && exec ood-exec ${envq}bash --rcfile $(printf '%q' "$OOD_ROOT/lib/ood-shell.rc") -i"
 exec env -u BASH_ENV srun "${sr[@]+"${sr[@]}"}" --pty bash -c "$inner"

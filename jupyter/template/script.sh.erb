@@ -45,11 +45,24 @@ mkdir -p -m 700 "$workdir/run" "$workdir/tmp" "$workdir/R/user-libs"
 mkdir -p -m 700 "$workdir/python-libs"
 # Conda environments live in ~/.conda/envs, where conda puts them on the
 # cluster too, so the same envs work in every image, in VS Code and in Slurm
-# jobs. Envs this app made before are still listed: $workdir/conda-envs was
-# meant for them, but conda does not split CONDA_ENVS_PATH on commas, so they
-# went to its fallback, then $workdir/dot-conda/envs (mounted over ~/.conda).
+# jobs. Envs this app made before: $workdir/conda-envs was meant for them,
+# but conda does not split CONDA_ENVS_PATH on commas, so they went to its
+# fallback, ~/.conda/envs, which was then $workdir/dot-conda/envs (mounted
+# over ~/.conda). Conda envs only work at the path they were made for (their
+# scripts and kernels name it), so they are linked into the real ~/.conda/envs
+# when the name is free.
 mkdir -p -m 700 "$workdir/conda-envs"
 mkdir -p "${HOME}/.conda/envs"
+for e in "$workdir"/dot-conda/envs/*/conda-meta; do
+  [[ -d "$e" ]] || continue
+  e="${e%/conda-meta}"
+  if [[ -e "${HOME}/.conda/envs/${e##*/}" || -L "${HOME}/.conda/envs/${e##*/}" ]]; then
+    [[ "$(readlink -f "${HOME}/.conda/envs/${e##*/}")" == "$(readlink -f "$e")" ]] ||
+      echo "warning: conda env $e is hidden by another ~/.conda/envs/${e##*/}; its scripts may not run"
+  else
+    ln -s "$e" "${HOME}/.conda/envs/${e##*/}" && echo "linked conda env ${e##*/} into ~/.conda/envs"
+  fi
+done
 # Create a specific folder for jupyter-data
 mkdir -p -m 700 "$workdir/jupyter-data"
 # Fake the Home directory so config files go to workdir/tmp-home
@@ -110,11 +123,16 @@ for kj in glob.glob(os.path.join(kdir, "*", "kernel.json")):
     except Exception:
         pass
 others = []
+seen = set()
 for d in dirs:
     for env in sorted(glob.glob(os.path.join(d, "*"))):
         name = os.path.basename(env)
         if not os.path.isdir(os.path.join(env, "conda-meta")):
             continue
+        # (An old env linked into ~/.conda/envs is found there first.)
+        if os.path.realpath(env) in seen:
+            continue
+        seen.add(os.path.realpath(env))
         if d != dirs[0]:
             others.append(env)
         if os.path.realpath(env) in registered:
@@ -184,7 +202,7 @@ singularity exec ${SINGULARITY_GPU_FLAG} --cleanenv \
   -B "${workdir}/dot-conda/condarc:${HOME}/.condarc" \
   --env R_LIBS_USER="${workdir}/R/user-libs" \
   --env PYTHONUSERBASE="${workdir}/python-libs" \
-  --env CONDA_ENVS_PATH="${HOME}/.conda/envs:/opt/conda/envs:${workdir}/conda-envs:${workdir}/dot-conda/envs" \
+  --env CONDA_ENVS_PATH="${HOME}/.conda/envs:/opt/conda/envs:${workdir}/conda-envs" \
   --env JUPYTER_DATA_DIR="${workdir}/jupyter-data" \
   --env SHELL="/bin/bash" \
   "${JUPYTERLAB_IMAGE}" \

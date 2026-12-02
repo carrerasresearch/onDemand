@@ -86,6 +86,12 @@ ood_slurm_setup() {
   fi
   [[ -n "$prefix" ]] || { _ood_slurm_warn "no Slurm client found on $(hostname)"; rm -rf "$dir"; return 0; }
   prefix="$(readlink -f "$prefix")"
+  # A client in a system folder (the CentOS nodes: /usr) cannot be mounted
+  # into the container without replacing the image's own /usr.
+  case "$prefix" in
+    /|/usr|/usr/local) _ood_slurm_warn "Slurm is in $prefix on $(hostname), which cannot be mounted into the container; no Slurm commands inside"
+                       rm -rf "$dir"; return 0 ;;
+  esac
   bindir="$prefix/bin"
   [[ -n "$conf" ]] || conf="${SLURM_CONF:-}"
   [[ -n "$conf" && -f "$conf" ]] || conf="$(_ood_slurm_get "$dir/env0" SLURM_CONF)"
@@ -109,7 +115,7 @@ ood_slurm_setup() {
   # Jobs get the login environment with this client first on PATH, so sbatch
   # also works inside them (on some nodes the login profile fails to load it).
   local envs=() e
-  mapfile -d '' envs < "$dir/env0"
+  while IFS= read -r -d '' e; do envs+=("$e"); done < "$dir/env0"   # (bash 4.2 has no mapfile -d)
   local lp_old ll_old
   lp_old="$(_ood_slurm_get "$dir/env0" PATH)"; ll_old="$(_ood_slurm_get "$dir/env0" LD_LIBRARY_PATH)"
   {
@@ -155,6 +161,11 @@ ood_slurm_setup() {
     getent group "$p" | while IFS=: read -r g _ gid _; do
       grep -q "^$g:" "$dir/group" || grep -q "^[^:]*:[^:]*:$gid:" "$dir/group" || getent group "$gid" >> "$dir/group"
     done
+  done
+  # A group id the node cannot name gets a placeholder, so `groups`/`id` do
+  # not complain in every new shell.
+  for p in $(id -G); do
+    grep -q "^[^:]*:[^:]*:$p:" "$dir/group" || echo "gid$p:x:$p:" >> "$dir/group"
   done
   if [[ "${has_munge:-0}" == 0 ]]; then
     local m need
