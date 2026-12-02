@@ -78,8 +78,11 @@ if [[ -n "$codename" ]] && singularity exec "$RSTUDIO_SERVER_IMAGE" curl -fsI -m
 fi
 <%- end -%>
 
-# Bindings
-export SINGULARITY_BINDPATH="${workdir}/run:/run,${workdir}/database.conf:/etc/rstudio/database.conf,${workdir}/rsession.sh:/etc/rstudio/rsession.sh,${workdir}/var/lib/rstudio-server:/var/lib/rstudio-server,/ijc:/ijc${OOD_SLURM_BIND:+,$OOD_SLURM_BIND}"
+# Bindings. /opt/ohpc, /opt/software and lua are mounted as they always were
+# (paths under them keep working even if the Slurm setup above fails); the
+# setup's own copies of those two are dropped to avoid mounting them twice.
+OOD_SLURM_BIND="$(tr ',' '\n' <<< "$OOD_SLURM_BIND" | grep -v -x -e /opt/software -e /opt/ohpc | paste -sd, -)"
+export SINGULARITY_BINDPATH="${workdir}/run:/run,${workdir}/database.conf:/etc/rstudio/database.conf,${workdir}/rsession.sh:/etc/rstudio/rsession.sh,${workdir}/var/lib/rstudio-server:/var/lib/rstudio-server,/ijc:/ijc,/opt/ohpc:/opt/ohpc,/opt/software:/opt/software,/usr/local/bin/lua:/usr/local/bin/lua${OOD_SLURM_BIND:+,$OOD_SLURM_BIND}"
 
 mkdir -p -m 700 ${workdir}/run ${workdir}/tmp ${workdir}/var/lib/rstudio-server
 cat > ${workdir}/database.conf <<END

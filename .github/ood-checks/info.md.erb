@@ -1,4 +1,5 @@
 <%# Shown on the session card while the session runs. Master copy: .github/ood-checks/info.md.erb (sync.sh copies it). -%>
+<%- if (staged_root.join("ood-slurm", "bin", "ood-host").file? rescue false) -%>
 <details><summary><strong>Terminal: Slurm jobs, cluster modules, this app's image in jobs</strong></summary>
 
 In this session's terminal:
@@ -10,3 +11,4 @@ In this session's terminal:
 
 In Slurm jobs and cluster shells: `module load ood/jupyter` or `ood/rstudio` (`module avail ood` lists the versions). More: `/opt/ohpc/pub/apps/ood/README.md`.
 </details>
+<%- end -%>

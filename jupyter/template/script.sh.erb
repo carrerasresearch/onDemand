@@ -53,12 +53,31 @@ mkdir -p -m 700 "$workdir/python-libs"
 # when the name is free.
 mkdir -p -m 700 "$workdir/conda-envs"
 mkdir -p "${HOME}/.conda/envs"
+# If the name is taken there by another env (one made on the cluster), the
+# app's env is mounted over it inside Jupyter, so Jupyter keeps seeing the
+# env it always saw under that name.
+OOD_OLD_ENV_BINDS=""
+# If the real ~/.conda cannot be used inside the container (not writable, or a
+# link to storage that is not mounted there: only the home and /ijc are), this
+# user keeps the layout the app always had: its own folder mounted over
+# ~/.conda. (A real write test: on some homes `test -w` says no when writes work.)
+OOD_CONDA_AS_BEFORE=""
+conda_real="$(readlink -f "${HOME}/.conda" 2>/dev/null)"; home_real="$(readlink -f "${HOME}")"
+if ! { touch "${HOME}/.conda/envs/.ood-write-test" && rm -f "${HOME}/.conda/envs/.ood-write-test"; } 2>/dev/null ||
+   [[ "$conda_real/" != "$home_real"/* && "$conda_real/" != /ijc/* ]]; then
+  OOD_CONDA_AS_BEFORE=1
+  OOD_OLD_ENV_BINDS=",${workdir}/dot-conda:${HOME}/.conda"
+  echo "~/.conda ($conda_real) cannot be used inside the container: conda environments stay in ${workdir}/dot-conda, as before"
+fi
 for e in "$workdir"/dot-conda/envs/*/conda-meta; do
+  [[ -z "$OOD_CONDA_AS_BEFORE" ]] || break
   [[ -d "$e" ]] || continue
   e="${e%/conda-meta}"
   if [[ -e "${HOME}/.conda/envs/${e##*/}" || -L "${HOME}/.conda/envs/${e##*/}" ]]; then
-    [[ "$(readlink -f "${HOME}/.conda/envs/${e##*/}")" == "$(readlink -f "$e")" ]] ||
-      echo "warning: conda env $e is hidden by another ~/.conda/envs/${e##*/}; its scripts may not run"
+    if [[ "$(readlink -f "${HOME}/.conda/envs/${e##*/}")" != "$(readlink -f "$e")" && -d "${HOME}/.conda/envs/${e##*/}" ]]; then
+      OOD_OLD_ENV_BINDS="${OOD_OLD_ENV_BINDS},${e}:${HOME}/.conda/envs/${e##*/}"
+      echo "conda env ${e##*/}: Jupyter keeps using $e (another env has that name in ~/.conda/envs)"
+    fi
   else
     ln -s "$e" "${HOME}/.conda/envs/${e##*/}" && echo "linked conda env ${e##*/} into ~/.conda/envs"
   fi
@@ -108,7 +127,7 @@ export SINGULARITYENV_PATH="${OOD_SLURM_PATH:+$OOD_SLURM_PATH:}/opt/cellranger:/
 # have a kernel the user registered get none. Writes only
 # $workdir/jupyter-data/kernels/ood-conda-*, and lists the envs outside
 # ~/.conda/envs in ~/.conda/environments.txt so the cluster's conda sees them.
-python3 - "${workdir}/jupyter-data/kernels" "${SINGULARITYENV_PATH}" "${HOME}/.conda/envs" "${workdir}/conda-envs" "${workdir}/dot-conda/envs" <<'EOF' || echo "warning: could not update the kernels of conda environments"
+[[ -n "$OOD_CONDA_AS_BEFORE" ]] || python3 - "${workdir}/jupyter-data/kernels" "${SINGULARITYENV_PATH}" "${HOME}/.conda/envs" "${workdir}/conda-envs" "${workdir}/dot-conda/envs" <<'EOF' || echo "warning: could not update the kernels of conda environments"
 import glob, json, os, re, shutil, sys
 kdir, path_tail, dirs = sys.argv[1], sys.argv[2], sys.argv[3:]
 want = {}
@@ -133,6 +152,13 @@ for d in dirs:
         if os.path.realpath(env) in seen:
             continue
         seen.add(os.path.realpath(env))
+        # A name also used by one of the app's old envs: inside Jupyter that
+        # old env is mounted at this path, so look at its contents.
+        look = env
+        old = os.path.join(dirs[-1], name)
+        if d == dirs[0] and os.path.isdir(os.path.join(old, "conda-meta")) and os.path.realpath(old) != os.path.realpath(env):
+            look = old
+            seen.add(os.path.realpath(old))
         if d != dirs[0]:
             others.append(env)
         if os.path.realpath(env) in registered:
@@ -142,12 +168,12 @@ for d in dirs:
         env_vars = {"PATH": env + "/bin:" + path_tail, "CONDA_PREFIX": env, "CONDA_DEFAULT_ENV": name,
                     "PYTHONNOUSERSITE": "1", "R_LIBS_USER": env + "/lib/R/library"}
         slug = re.sub(r"[^A-Za-z0-9._-]", "_", name)
-        if os.path.isfile(env + "/bin/python") and glob.glob(env + "/lib/python3*/site-packages/ipykernel"):
+        if os.path.isfile(look + "/bin/python") and glob.glob(look + "/lib/python3*/site-packages/ipykernel"):
             want.setdefault("ood-conda-py-" + slug, {
                 "argv": [env + "/bin/python", "-m", "ipykernel_launcher", "-f", "{connection_file}"],
                 "display_name": "Python (%s)" % name, "language": "python", "env": env_vars,
                 "metadata": {"debugger": True, "ood_env": env}})
-        if os.path.isfile(env + "/bin/R") and os.path.isdir(env + "/lib/R/library/IRkernel"):
+        if os.path.isfile(look + "/bin/R") and os.path.isdir(look + "/lib/R/library/IRkernel"):
             want.setdefault("ood-conda-r-" + slug, {
                 "argv": [env + "/bin/R", "--slave", "-e", "IRkernel::main()", "--args", "{connection_file}"],
                 "display_name": "R (%s)" % name, "language": "R", "env": env_vars,
@@ -175,7 +201,7 @@ EOF
 
 export SINGULARITYENV_PREPEND_PATH="/opt/conda/bin"
 # Mask host .condarc and bind OOD's config/run dirs
-export SINGULARITY_BINDPATH="/ijc:/ijc,${workdir}/run:/run${OOD_SLURM_BIND:+,$OOD_SLURM_BIND}"
+export SINGULARITY_BINDPATH="/ijc:/ijc,${workdir}/run:/run${OOD_SLURM_BIND:+,$OOD_SLURM_BIND}${OOD_OLD_ENV_BINDS}"
 export SINGULARITYENV_PYTHONPATH=""
 
 # Launch info
@@ -208,7 +234,7 @@ singularity exec ${SINGULARITY_GPU_FLAG} --cleanenv \
   "${JUPYTERLAB_IMAGE}" \
   /bin/bash --norc -c "
     source /opt/conda/etc/profile.d/conda.sh && \
-    conda activate jlab-env && \
+    conda activate /opt/conda/envs/jlab-env && \
     jupyter lab --no-browser \
       --ip=0.0.0.0 \
       --port=${port} \
