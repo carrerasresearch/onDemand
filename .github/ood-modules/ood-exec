@@ -63,6 +63,18 @@ if [[ -n "$sdir" && ! -f "$sdir/ood-slurm/state" && -f "$OOD_ROOT/lib/ood_slurm.
       mkdir -p "$sdir/ood-slurm"   # (gone when there is no usable Slurm: remember that too)
       printf '%s\n%s\n' "$OOD_SLURM_BIND" "$OOD_SLURM_PATH" > "$sdir/ood-slurm/state.new" &&
         mv "$sdir/ood-slurm/state.new" "$sdir/ood-slurm/state"
+      # /tmp is in memory on the diskless nodes and nothing clears it after a
+      # job: remove the folders of this user's finished jobs (only when squeue
+      # answers and lists this job, so a failing squeue removes nothing).
+      u="${USER:-$(id -un)}"; pre="${TMPDIR:-/tmp}/ood-$u-"
+      sq="$sdir/ood-slurm/bin/squeue"; [[ -x "$sq" ]] || sq="$(command -v squeue 2>/dev/null)"
+      if [[ -n "$sq" ]] && live="$("$sq" -h -u "$u" -o %A 2>/dev/null)" && grep -qx "$SLURM_JOB_ID" <<< "$live"; then
+        for d in "$pre"*; do
+          [[ -d "$d" && ! -L "$d" && -O "$d" ]] || continue
+          j="${d#"$pre"}"; j="${j%%-*}"
+          [[ "$j" =~ ^[0-9]+$ ]] && ! grep -qx "$j" <<< "$live" && rm -rf "$d"
+        done
+      fi
     fi
   ) 9> "$sdir/lock" 2>/dev/null
 fi
