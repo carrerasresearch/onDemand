@@ -6,7 +6,6 @@ the same way as in the app: the same Python packages and conda environments,
 and the same R library for each Bioconductor version.
 
 ```bash
-module use @DEST@/modulefiles     # once per shell (or in ~/.bashrc)
 module avail ood                  # ood/jupyter/<version>, ood/rstudio/<version>, ood/conda
 module load ood/jupyter           # the newest image; or e.g. ood/jupyter/2026.11.2
 module help ood/jupyter           # what is in it, and examples
@@ -27,7 +26,6 @@ in the image directly:
 ```bash
 #!/bin/bash
 #SBATCH -c 8 --mem 32G -t 4:00:00
-module use @DEST@/modulefiles
 module load ood/jupyter/2026.11.2
 python analysis.py               # also: pip, jupyter, cellranger, cellranger-arc, conda, uv
 OOD_CONDA_ENV=myenv python x.py  # a conda env of ~/.conda/envs instead of the image's Python
@@ -66,4 +64,7 @@ Run `module purge` before that, so that other modules' libraries do not mix
 with the env's.
 
 *Published by `.github/ood-modules/publish.py` from the onDemand repository;
-the release bot republishes when images change. Do not edit files here.*
+the release bot republishes when images change. Do not edit files here.
+The modulefiles are in `/opt/ohpc/pub/modulefiles/ood`, already on every
+node's `MODULEPATH`. On the login node a new version can take up to an hour
+to appear (Lmod's cache is rebuilt hourly).*

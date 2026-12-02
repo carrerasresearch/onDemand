@@ -15,7 +15,7 @@ set -u
 OOD_ROOT="${OOD_ROOT:-$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)}"
 
 die() { echo "ood: $*" >&2; exit 2; }
-[[ -n "${OOD_IMAGE:-}" ]] || die "no ood module loaded: module use $OOD_ROOT/modulefiles; module load ood/jupyter (or ood/rstudio)"
+[[ -n "${OOD_IMAGE:-}" ]] || die "no ood module loaded: module load ood/jupyter (or ood/rstudio)"
 [[ -f "$OOD_IMAGE" ]] || die "image $OOD_IMAGE not found"
 
 conda_env="${OOD_CONDA_ENV:-}"

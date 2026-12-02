@@ -11,6 +11,7 @@
 # container), it starts the shell right there.
 set -u
 OOD_ROOT="${OOD_ROOT:-$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)}"
+OOD_MODULEPATH="${OOD_MODULEPATH:-/opt/ohpc/pub/modulefiles}"   # where the ood/* modulefiles are (on the nodes' MODULEPATH)
 die() { echo "ood-shell: $*" >&2; exit 2; }
 sr=() envopt=() mod="${OOD_MODULE:-}"
 while [[ $# -gt 0 ]]; do
@@ -24,10 +25,18 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
-[[ -n "$mod" ]] || die "no ood module: module use $OOD_ROOT/modulefiles; module load ood/jupyter (or pass --module ood/jupyter)"
+[[ -n "$mod" ]] || die "no ood module: module load ood/jupyter (or pass --module ood/jupyter)"
 if [[ -n "${SLURM_JOB_ID:-}" && ${#sr[@]} -eq 0 && ! -d /.singularity.d && "$mod" == "${OOD_MODULE:-}" ]]; then
   exec "$OOD_ROOT/bin/ood-exec" ${envopt[@]+"${envopt[@]}"} bash -l
 fi
-inner="[[ \"\$(type -t module)\" == function ]] || source /etc/profile.d/lmod.sh
-module use $(printf '%q' "$OOD_ROOT/modulefiles") && module load $(printf '%q' "$mod") && exec ood-exec $(printf '%q ' ${envopt[@]+"${envopt[@]}"}) bash -l"
-exec srun "${sr[@]+"${sr[@]}"}" --pty bash -c "$inner"
+inner="$(sed "s#@MP@#$(printf '%q' "$OOD_MODULEPATH")#g" <<'EOF'
+# This node's own Lmod: jobs inherit the submitting shell's, and the CentOS
+# login node's Lmod does not run on the Ubuntu nodes. One ood app module at a time.
+unset -f module ml 2>/dev/null; source /etc/profile.d/lmod.sh >/dev/null 2>&1
+[[ ":$MODULEPATH:" == *:@MP@:* ]] || module use @MP@
+_ood_loaded="$(module -t list 2>&1 | grep '^ood/' | grep -v '^ood/conda')"
+[[ -z "$_ood_loaded" ]] || module -q unload $_ood_loaded
+EOF
+)
+module load $(printf '%q' "$mod") && exec ood-exec $(printf '%q ' ${envopt[@]+"${envopt[@]}"}) bash -l"
+exec env -u BASH_ENV srun "${sr[@]+"${sr[@]}"}" --pty bash -c "$inner"

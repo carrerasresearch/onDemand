@@ -44,13 +44,26 @@ _ood_slurm_login_env() {
         env -0' 2>/dev/null
 }
 
+# Where .github/ood-modules/publish.py puts the files of the ood modules
+# (bin, lib, host-modules, catalog.tsv); the modulefiles themselves are in
+# /opt/ohpc/pub/modulefiles/ood, already on every node's MODULEPATH. The
+# public share is the older location.
+_ood_root() {
+  local r
+  for r in "${OOD_ROOT:-}" /opt/ohpc/pub/apps/ood /ijc/PUBLIC/DATA/images/ood; do
+    [[ -n "$r" && -f "$r/catalog.tsv" ]] && { echo "$r"; return; }
+  done
+  echo /opt/ohpc/pub/apps/ood
+}
+
 # _ood_slurm_get FILE VAR - a variable from a NUL-separated environment file.
 _ood_slurm_get() {
   tr '\0' '\n' < "$1" | sed -n "s/^$2=//p" | head -1
 }
 
 ood_slurm_setup() {
-  local image="$1" dir="${2:-$PWD}/ood-slurm"
+  local image="$1" dir="${2:-$PWD}/ood-slurm" root
+  root="$(_ood_root)"
   OOD_SLURM_BIND=""; OOD_SLURM_PATH=""; OOD_SLURM_VERSION=""
   command -v singularity >/dev/null 2>&1 || { _ood_slurm_warn "singularity not found; no Slurm in the app"; return 0; }
   rm -rf "$dir" && mkdir -p "$dir/bin" "$dir/lib" || { _ood_slurm_warn "cannot create $dir"; return 0; }
@@ -149,8 +162,8 @@ ood_slurm_setup() {
     need="$( [[ -n "$m" ]] && grep -a -o 'GLIBC_2\.[0-9]*' "$m" 2>/dev/null | sort -t. -k2 -n | tail -1 | sed 's/GLIBC_//')"
     if [[ -n "$m" && -n "$glibc" && -n "$need" ]] && [[ "$(printf '%s\n%s\n' "$need" "$glibc" | sort -t. -k1,1n -k2,2n | head -1)" == "$need" ]]; then
       cp -L "$m" "$dir/lib/libmunge.so.2"
-    elif [[ -f "${OOD_SLURM_OLD_MUNGE:-/ijc/PUBLIC/DATA/images/ood/lib/glibc2.17/libmunge.so.2}" ]]; then
-      cp -L "${OOD_SLURM_OLD_MUNGE:-/ijc/PUBLIC/DATA/images/ood/lib/glibc2.17/libmunge.so.2}" "$dir/lib/libmunge.so.2"
+    elif [[ -f "${OOD_SLURM_OLD_MUNGE:-$root/lib/glibc2.17/libmunge.so.2}" ]]; then
+      cp -L "${OOD_SLURM_OLD_MUNGE:-$root/lib/glibc2.17/libmunge.so.2}" "$dir/lib/libmunge.so.2"
     else
       _ood_slurm_warn "no libmunge usable in $image (glibc $glibc); Slurm commands will fail there"
     fi
@@ -215,7 +228,9 @@ EOF
   chmod 755 "$dir/bin/ood-host"
   # ood-run / ood-shell (module load ood/...) with this session's image as the
   # default module, when that image has one.
-  local root="${OOD_ROOT:-/ijc/PUBLIC/DATA/images/ood}" mod=""
+  # The container sees them at the same path (/ijc is bound by the apps anyway).
+  local mod=""
+  [[ -d "$root" && "$root" != /ijc/* ]] && OOD_SLURM_BIND="$OOD_SLURM_BIND,$(readlink -f "$root"):$root"
   [[ -f "$root/catalog.tsv" ]] && mod="$(awk -F'\t' -v img="$image" '$3 == img {print $1; exit}' "$root/catalog.tsv")"
   for cmd in ood-run ood-shell; do
     [[ -x "$root/bin/$cmd" ]] || continue

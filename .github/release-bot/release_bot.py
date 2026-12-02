@@ -692,7 +692,7 @@ PLUGINS = {p.app: p for p in (RStudio(), Jupyter(), VSCode())}
 
 
 # --------------------------------------------------------------------------- ood modules
-OOD_DIR = f"{IMAGES}/ood"
+PUBLISH = REPO / ".github/ood-modules/publish.py"   # paths and servers: see its docstring
 HOST_MODULES_EVERY = dt.timedelta(days=7)
 
 
@@ -707,34 +707,15 @@ def app_images():
 
 def publish_modules():
     """`module load ood/<app>/<version>` for the images on the checkout (.github/ood-modules)."""
-    out = run([sys.executable, str(REPO / ".github/ood-modules/publish.py"), "--repo", str(REPO),
-               "--dest", OOD_DIR, "--ssh-host", cfg["SSH_HOST"]])
-    log(f"ood modules: {out.strip().splitlines()[-1] if out.strip() else 'published'}")
-
-
-HOST_MODULES_PUBLISH = r'''
-import os, shutil, sys
-src, dest = sys.argv[1], sys.argv[2]
-new, old = dest + ".new", dest + ".old"
-shutil.rmtree(new, ignore_errors=True)
-# Contents only: the CIFS share refuses to set file modes (copytree's copystat).
-for d, _, fs in os.walk(src):
-    os.makedirs(os.path.join(new, os.path.relpath(d, src)), exist_ok=True)
-    for f in fs:
-        shutil.copyfile(os.path.join(d, f), os.path.join(new, os.path.relpath(d, src), f))
-shutil.rmtree(old, ignore_errors=True)
-if os.path.exists(dest):
-    os.rename(dest, old)
-os.rename(new, dest)
-shutil.rmtree(old, ignore_errors=True)
-print("host-modules: published", len(os.listdir(dest)), "entries")
-'''
+    out = run([sys.executable, str(PUBLISH), "--repo", str(REPO), "--ssh-host", cfg["SSH_HOST"]])
+    log("ood modules: " + "; ".join(l for l in out.splitlines() if l.startswith(("published", "removed"))))
 
 
 def refresh_host_modules(force=False):
     """Which cluster modules work inside each app image (host_modules.py, run as
-    a job on the POC cluster), published to OOD_DIR/host-modules. Weekly, and
-    whenever the set of images changes."""
+    a job on the POC cluster), installed as host-modules/ next to the ood
+    modules on every server (publish.py --host-modules). Weekly, and whenever
+    the set of images changes."""
     images = app_images()
     stamp = STATE / "host-modules.stamp"
     prev = stamp.read_text().split("\n", 1) if stamp.exists() else ["", ""]
@@ -743,13 +724,19 @@ def refresh_host_modules(force=False):
         return
     log(f"host modules: testing the cluster's modules in {len(images)} images")
     head = SBATCH_HEAD.replace("#SBATCH -c 2\n#SBATCH --mem=8G\n", "#SBATCH -c 8\n#SBATCH --mem=16G\n")
+    # The result goes to the shared home (the job's own folder is removed after it).
+    res = f".cache/ood-publish/host-modules-{RUN_ID}"
     sbatch = (head + "module load singularity >/dev/null 2>&1\n"
-              f"/usr/bin/python3 -I ./host_modules.py \"$PWD/out\" {' '.join(shlex.quote(i) for i in images)}\n"
-              f"python3 - \"$PWD/out\" {shlex.quote(OOD_DIR + '/host-modules')} < ./publish_host_modules.py\n")
-    job, out = poc_job("host_modules", {"host_modules.py": REPO / ".github/ood-modules/host_modules.py",
-                                        "publish_host_modules.py": HOST_MODULES_PUBLISH}, sbatch, timeout_min=300)
-    if "host-modules: published" not in out:
-        raise RuntimeError(f"host_modules.py job {job} failed:\n{out[-3000:]}")
+              f"rm -rf ~/{res} && /usr/bin/python3 -I ./host_modules.py ~/{res} "
+              f"{' '.join(shlex.quote(i) for i in images)} && echo 'host-modules: done'\n")
+    job, out = poc_job("host_modules", {"host_modules.py": REPO / ".github/ood-modules/host_modules.py"},
+                       sbatch, timeout_min=300)
+    try:
+        if "host-modules: done" not in out:
+            raise RuntimeError(f"host_modules.py job {job} failed:\n{out[-3000:]}")
+        log(run([sys.executable, str(PUBLISH), "--ssh-host", cfg["SSH_HOST"], "--host-modules", res]).strip())
+    finally:
+        cluster(f"rm -rf {shlex.quote(res)}", check=False)
     stamp.write_text(dt.datetime.now().isoformat() + "\n" + "\n".join(images))
     log("host modules: " + "; ".join(l for l in out.splitlines() if "modules usable" in l))
 

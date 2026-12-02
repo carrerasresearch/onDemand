@@ -49,13 +49,15 @@ The POC cluster has no GPU partition, so GPU paths are not tested there.
 Each run, before looking for new releases, the bot also:
 
 - publishes `module load ood/<app>/<version>` (`.github/ood-modules/publish.py`)
-  for the images on `master` to `/ijc/PUBLIC/DATA/images/ood`: Lmod modules
-  whose `python`, `Rscript`, ... run in the app's image, plus `ood-run`,
-  `ood-shell`, `ood/conda` and the shared `ood_slurm.sh`;
+  for the images on `master`: Lmod modules whose `python`, `Rscript`, ... run
+  in the app's image, plus `ood-run`, `ood-shell`, `ood/conda` and the shared
+  `ood_slurm.sh`. The modulefiles go to `/opt/ohpc/pub/modulefiles/ood`
+  (already on every node's `MODULEPATH`), the rest to `/opt/ohpc/pub/apps/ood`,
+  on both copies of `/opt/ohpc/pub` (minastirith's and hpclogin-new's);
 - weekly, or when the set of images changes, runs
   `.github/ood-modules/host_modules.py` as a job on the POC cluster: which
   of the cluster's modules work inside each app image. The result
-  (`/ijc/PUBLIC/DATA/images/ood/host-modules`) is what `module avail` /
+  (`/opt/ohpc/pub/apps/ood/host-modules`) is what `module avail` /
   `module load` offer in the apps' terminals.
 
 A failure there is emailed but does not stop the releases. Run both on
