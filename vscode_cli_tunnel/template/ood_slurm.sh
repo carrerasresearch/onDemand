@@ -47,11 +47,12 @@ _ood_slurm_login_env() {
 
 # Where .github/ood-modules/publish.py puts the files of the ood modules
 # (bin, lib, host-modules, catalog.tsv); the modulefiles themselves are in
-# /opt/ohpc/pub/modulefiles/ood, already on every node's MODULEPATH. The
-# public share is the older location.
+# /opt/ohpc/pub/modulefiles/ood, already on every node's MODULEPATH. (Never a
+# folder that every user can write, such as the public share: its scripts run
+# as whoever starts an app.)
 _ood_root() {
   local r
-  for r in "${OOD_ROOT:-}" /opt/ohpc/pub/apps/ood /ijc/PUBLIC/DATA/images/ood; do
+  for r in "${OOD_ROOT:-}" /opt/ohpc/pub/apps/ood; do
     [[ -n "$r" && -f "$r/catalog.tsv" ]] && { echo "$r"; return; }
   done
   echo /opt/ohpc/pub/apps/ood
