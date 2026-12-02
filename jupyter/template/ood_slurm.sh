@@ -7,7 +7,8 @@
 # Run on the host, before the container starts:
 #
 #   source ./ood_slurm.sh
-#   ood_slurm_setup IMAGE DIR    # DIR: visible at the same path in the container
+#   ood_slurm_setup IMAGE DIR [HOME]   # DIR: visible at the same path in the container;
+#                                      # HOME: the home inside it, if not the user's own (--home)
 #   singularity exec -B "$OOD_SLURM_BIND" ...   # and put $OOD_SLURM_PATH first on PATH
 #
 # Inside the container, sbatch, srun, squeue, ... are wrappers that run the
@@ -62,7 +63,7 @@ _ood_slurm_get() {
 }
 
 ood_slurm_setup() {
-  local image="$1" dir="${2:-$PWD}/ood-slurm" root
+  local image="$1" dir="${2:-$PWD}/ood-slurm" chome="${3:-}" root
   root="$(_ood_root)"
   OOD_SLURM_BIND=""; OOD_SLURM_PATH=""; OOD_SLURM_VERSION=""
   command -v singularity >/dev/null 2>&1 || { _ood_slurm_warn "singularity not found; no Slurm in the app"; return 0; }
@@ -157,6 +158,13 @@ ood_slurm_setup() {
   for p in "${slurmuser:-slurm}" "$(id -un)"; do
     grep -q "^$p:" "$dir/passwd" || getent passwd "$p" >> "$dir/passwd"
   done
+  # With another home inside the container (--home), the user's entry must
+  # name that one, as in the passwd file singularity writes itself: programs
+  # such as Java take the home from here, not from $HOME.
+  if [[ -n "$chome" ]]; then
+    awk -F: -v OFS=: -v u="$(id -un)" -v h="$chome" '$1 == u { $6 = h } { print }' "$dir/passwd" > "$dir/passwd.new" &&
+      mv "$dir/passwd.new" "$dir/passwd"
+  fi
   for p in "${slurmuser:-slurm}" $(id -G); do
     getent group "$p" | while IFS=: read -r g _ gid _; do
       grep -q "^$g:" "$dir/group" || grep -q "^[^:]*:[^:]*:$gid:" "$dir/group" || getent group "$gid" >> "$dir/group"
