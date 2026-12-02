@@ -95,8 +95,16 @@ case "${OOD_APP:-}" in
     # as ~/.conda/envs. Conda envs only work at the path they were made for,
     # so link them there (when the name is free).
     # If another env has the name there, the app's env is mounted over it
-    # inside the image, as in the app.
+    # inside the image, as in the app. And if the real ~/.conda cannot be used
+    # inside the image (not writable, or a link to storage that is not mounted
+    # there), the app's folder is mounted over it, the layout the app had.
+    conda_real="$(readlink -f "$HOME/.conda" 2>/dev/null)"; home_real="$(readlink -f "$HOME")"; as_before=""
+    if ! { touch "$HOME/.conda/envs/.ood-write-test" && rm -f "$HOME/.conda/envs/.ood-write-test"; } 2>/dev/null ||
+       [[ "$conda_real/" != "$home_real"/* && "$conda_real/" != /ijc/* ]]; then
+      as_before=1; binds+=("$w/dot-conda:$HOME/.conda")
+    fi
     for e in "$w"/dot-conda/envs/*/conda-meta; do
+      [[ -z "$as_before" ]] || break
       [[ -d "$e" ]] || continue
       e="${e%/conda-meta}"
       if [[ -e "$HOME/.conda/envs/${e##*/}" || -L "$HOME/.conda/envs/${e##*/}" ]]; then
