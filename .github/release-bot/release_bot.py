@@ -99,10 +99,13 @@ def kube_poc(cmd):
     return run(["ssh", "-o", "BatchMode=yes", cfg["KUBE_HOST"], f"kubectl -n {TARGET['ns']} {cmd}"])
 
 
+def send_mail(to, subject, text):
+    cluster(f"mail -s {shlex.quote('[OOD] ' + subject)} {shlex.quote(to)}", input=text)
+
+
 def notify(subject, body):
     log(f"notify: {subject}")
-    text = f"{body}\n\n-- \nrelease_bot.py on {os.uname().nodename}, log: {LOG}\n"
-    cluster(f"mail -s {shlex.quote('[OOD] ' + subject)} {shlex.quote(cfg['NOTIFY_EMAIL'])}", input=text)
+    send_mail(cfg["NOTIFY_EMAIL"], subject, f"{body}\n\n-- \nrelease_bot.py on {os.uname().nodename}, log: {LOG}\n")
 
 
 def http_json(url):
@@ -741,6 +744,100 @@ def refresh_host_modules(force=False):
     log("host modules: " + "; ".join(l for l in out.splitlines() if "modules usable" in l))
 
 
+# --------------------------------------------------------------------------- reports for the helpdesk
+# The apps drop a small file here when they work around a problem with a
+# user's setup (ood_helpdesk_report in ood_slurm.sh): jobs on the nodes cannot
+# send mail. Users can add files but not list or read the folder; the file's
+# owner (real ownership on BeeGFS, not its text) says who reported.
+REPORTS_BOX = "/mnt/beegfs/public/.ood-reports"
+HELPDESK_EMAIL = "helpdesk@carrerasresearch.org"
+
+REPORTS_READ = r'''
+import json, os, pwd, shutil, stat, sys
+box = sys.argv[1]
+if not os.path.isdir(box):
+    os.makedirs(box)
+    try:
+        shutil.chown(box, group="hpc_admin")
+    except Exception:
+        pass
+    os.chmod(box, 0o3773)   # others: add files only; new files get the folder's group; only the owner removes
+out = []
+for name in sorted(os.listdir(box))[:500]:
+    p = os.path.join(box, name)
+    try:
+        st = os.lstat(p)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 4000:
+            out.append({"file": name, "bad": True}); continue
+        try:
+            owner = pwd.getpwuid(st.st_uid).pw_name
+        except KeyError:
+            owner = str(st.st_uid)
+        out.append({"file": name, "owner": owner, "text": open(p, errors="replace").read()})
+    except OSError as e:
+        out.append({"file": name, "bad": True, "error": str(e)})
+print(json.dumps(out))
+'''
+
+REPORTS_REMOVE = r'''
+import json, os, shutil, sys
+box = sys.argv[1]
+for name in json.loads(sys.argv[2]):
+    p = os.path.join(box, os.path.basename(name))
+    try:
+        shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.remove(p)
+    except OSError:
+        pass
+'''
+
+REPORT_HELP = {
+    "conda": """What it means for them: nothing stopped working. The app kept their conda
+environments where they always were (~/jupyterlab_ood/dot-conda). But they do
+not get what the December 2026 update added: environments shared with VS Code,
+Slurm jobs and the cluster's conda, and Jupyter kernels created automatically.
+Their session card shows a note saying that the helpdesk will contact them.
+
+What to do: make ~/.conda a real folder in their home, or a link to a folder
+under /ijc, that they can write to. If it "cannot be written", check the quota
+and the permissions of the home first. From the next Jupyter Lab session on,
+their existing environments are linked there automatically; nothing has to be
+reinstalled.""",
+}
+
+
+def collect_reports(to=None):
+    """Mail the helpdesk the reports the apps dropped in REPORTS_BOX, then remove them."""
+    to = to or cfg.get("HELPDESK_EMAIL", HELPDESK_EMAIL)
+    found = json.loads(cluster(f"python3 - {shlex.quote(REPORTS_BOX)}", input=REPORTS_READ).strip().splitlines()[-1])
+    clean = lambda s: re.sub(r"[^\x20-\x7e\u00a0-\uffff]", " ", str(s))[:400]
+    by_kind = {}
+    for r in found:
+        if r.get("bad"):
+            continue
+        f = dict(l.split("=", 1) for l in r["text"].splitlines() if "=" in l)
+        kind = f.get("kind") if f.get("kind") in REPORT_HELP else "other"
+        by_kind.setdefault(kind, []).append(
+            f"- {clean(r['owner'])}: {clean(f.get('text', '(no description)'))}\n"
+            f"  {clean(f.get('app', '?'))} on {clean(f.get('host', '?'))}, job {clean(f.get('job', '?'))}, {clean(f.get('date', '?'))}")
+    if by_kind:
+        users = sorted({r["owner"] for r in found if not r.get("bad")})
+        parts = []
+        if "conda" in by_kind:
+            parts.append("These users started Jupyter Lab in OnDemand (or a Slurm job with `module load ood/jupyter`)\n"
+                         "and their conda folder, ~/.conda, could not be used inside the app's container:\n\n"
+                         + "\n".join(by_kind["conda"]) + "\n\n" + REPORT_HELP["conda"])
+        if "other" in by_kind:
+            parts.append("Other reports from the OnDemand apps:\n\n" + "\n".join(by_kind["other"]))
+        text = ("\n\n".join(parts) + "\n\nEach user is reported at most once a month for the same cause.\n\n-- \n"
+                "Sent automatically by the OnDemand release bot (.github/release-bot in the onDemand repository).\n")
+        subject = f"OnDemand: a user's setup needs attention ({', '.join(users[:5])}{', ...' if len(users) > 5 else ''})"
+        send_mail(to, subject, text)
+        log(f"helpdesk reports: mailed {sum(len(v) for v in by_kind.values())} to {to} ({', '.join(users)})")
+    if found:   # only after the mail went out
+        cluster(f"python3 - {shlex.quote(REPORTS_BOX)} {shlex.quote(json.dumps([r['file'] for r in found]))}", input=REPORTS_REMOVE)
+    return len(found)
+
+
 # --------------------------------------------------------------------------- flow
 def summary_of(out):
     keep = r"^(node=|gpu:|gpu_matmul:|gpu_nms:|listening|sign_in|do_sign_in|ide:|rsession:|imports:|cellranger:|login|api_status|lab:|kernel|image=|code:|tunnel:|slurm:|scverse:|usersite:|ood-slurm:)"
@@ -815,6 +912,8 @@ def main():
     ap.add_argument("--target", choices=["ood-poc", "production"], default="ood-poc",
                     help="with --test-existing: test what this portal serves, on its cluster")
     ap.add_argument("--gpu", action="store_true", help="with --test-existing jupyter:... on production: use a GPU node")
+    ap.add_argument("--collect-reports", action="store_true",
+                    help="only mail the helpdesk the reports the apps left (see REPORTS_BOX)")
     ap.add_argument("--publish-modules", action="store_true",
                     help="only publish the ood modules and re-test the cluster modules in the images (from --ref)")
     a = ap.parse_args()
@@ -836,6 +935,10 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         sys.exit("another release_bot.py run is in progress")
+
+    if a.collect_reports:
+        log(f"helpdesk reports: {collect_reports()} found")
+        return 0
 
     if a.publish_modules:
         checkout(a.ref)
@@ -867,7 +970,7 @@ def main():
 
     failed = False
     if not a.dry_run and not a.onto and a.ref == "master" and not a.only:
-        for step in (publish_modules, refresh_host_modules):
+        for step in (collect_reports, publish_modules, refresh_host_modules):
             try:
                 checkout("master")
                 step()
@@ -875,8 +978,8 @@ def main():
                 failed = True
                 log(f"[{step.__name__}] FAILED: {e}")
                 notify(f"release bot: {step.__name__} FAILED",
-                       f"{e}\n\nThe apps keep working; only `module load ood/...` or the cluster modules inside the "
-                       f"apps' containers are not updated.\n\n{traceback.format_exc()[-3000:]}")
+                       f"{e}\n\nThe apps keep working; only the reports for the helpdesk, `module load ood/...` or "
+                       f"the cluster modules inside the apps' containers are not updated.\n\n{traceback.format_exc()[-3000:]}")
     for name, plugin in PLUGINS.items():
         if a.only and name != a.only:
             continue

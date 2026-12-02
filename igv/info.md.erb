@@ -1,4 +1,9 @@
 <%# Shown on the session card while the session runs. Master copy: .github/ood-checks/info.md.erb (sync.sh copies it). -%>
+<%- notice = (staged_root.join("ood_notice.md").read rescue "") -%>
+<%- unless notice.strip.empty? -%>
+<%= notice %>
+
+<%- end -%>
 <%- if (staged_root.join("ood-slurm", "bin", "ood-host").file? rescue false) -%>
 <details><summary><strong>Terminal: Slurm jobs, cluster modules, this app's image in jobs</strong></summary>
 

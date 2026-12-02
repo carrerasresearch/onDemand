@@ -61,10 +61,15 @@ OOD_OLD_ENV_BINDS=""
 # link to storage that is not mounted there: only the home and /ijc are), this
 # user keeps the layout the app always had: its own folder mounted over
 # ~/.conda. (A real write test: on some homes `test -w` says no when writes work.)
-OOD_CONDA_AS_BEFORE=""
+# The helpdesk is told (further down, once ood_slurm.sh is loaded).
+OOD_CONDA_AS_BEFORE=""; OOD_CONDA_PROBLEM=""
 conda_real="$(readlink -f "${HOME}/.conda" 2>/dev/null)"; home_real="$(readlink -f "${HOME}")"
-if ! { touch "${HOME}/.conda/envs/.ood-write-test" && rm -f "${HOME}/.conda/envs/.ood-write-test"; } 2>/dev/null ||
-   [[ "$conda_real/" != "$home_real"/* && "$conda_real/" != /ijc/* ]]; then
+if [[ "$conda_real/" != "$home_real"/* && "$conda_real/" != /ijc/* ]]; then
+  OOD_CONDA_PROBLEM="~/.conda is a link to ${conda_real:-a folder that does not exist}, outside the home and /ijc (the only storage the app's container mounts)"
+elif ! { touch "${HOME}/.conda/envs/.ood-write-test" && rm -f "${HOME}/.conda/envs/.ood-write-test"; } 2>/dev/null; then
+  OOD_CONDA_PROBLEM="~/.conda/envs (${conda_real}/envs) cannot be written"
+fi
+if [[ -n "$OOD_CONDA_PROBLEM" ]]; then
   OOD_CONDA_AS_BEFORE=1
   OOD_OLD_ENV_BINDS=",${workdir}/dot-conda:${HOME}/.conda"
   echo "~/.conda ($conda_real) cannot be used inside the container: conda environments stay in ${workdir}/dot-conda, as before"
@@ -119,6 +124,16 @@ chmod 0600 "$TMPDIR/jupyterlab-server/secure-cookie-key"
 # login environment) and ood-host in terminals and notebooks: ood_slurm.sh.
 OOD_SLURM_BIND=""; OOD_SLURM_PATH=""
 [[ -f ./ood_slurm.sh ]] && source ./ood_slurm.sh && ood_slurm_setup "$JUPYTERLAB_IMAGE" "${OOD_SESSION_DIR:-$PWD}"
+
+# ~/.conda could not be used (see above): a note on the session card, and a
+# report for the helpdesk.
+if [[ -n "$OOD_CONDA_AS_BEFORE" ]]; then
+  cat > "${OOD_SESSION_DIR:-$PWD}/ood_notice.md" <<EOF
+**Your conda folder cannot be used inside this app:** ${OOD_CONDA_PROBLEM}.
+Everything works as before: your conda environments stay in \`${workdir}/dot-conda\`. But they are not shared with VS Code, Slurm jobs or the cluster's conda, and they do not appear as kernels automatically. The helpdesk has been told and will contact you; nothing will need to be reinstalled.
+EOF
+  [[ "$(type -t ood_helpdesk_report)" == function ]] && ood_helpdesk_report conda "$OOD_CONDA_PROBLEM" "Jupyter Lab" "$workdir"
+fi
 export SINGULARITYENV_PATH="${OOD_SLURM_PATH:+$OOD_SLURM_PATH:}/opt/cellranger:/opt/cellranger-arc:/opt/cellranger-9.0.1:/opt/cellranger-arc-2.0.2:/opt/conda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 # A kernel for each conda env with ipykernel (Python) or IRkernel (R), so envs

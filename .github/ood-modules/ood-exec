@@ -98,10 +98,17 @@ case "${OOD_APP:-}" in
     # inside the image, as in the app. And if the real ~/.conda cannot be used
     # inside the image (not writable, or a link to storage that is not mounted
     # there), the app's folder is mounted over it, the layout the app had.
-    conda_real="$(readlink -f "$HOME/.conda" 2>/dev/null)"; home_real="$(readlink -f "$HOME")"; as_before=""
-    if ! { touch "$HOME/.conda/envs/.ood-write-test" && rm -f "$HOME/.conda/envs/.ood-write-test"; } 2>/dev/null ||
-       [[ "$conda_real/" != "$home_real"/* && "$conda_real/" != /ijc/* ]]; then
+    # The helpdesk is told (ood_helpdesk_report), as from the app.
+    conda_real="$(readlink -f "$HOME/.conda" 2>/dev/null)"; home_real="$(readlink -f "$HOME")"; as_before=""; problem=""
+    if [[ "$conda_real/" != "$home_real"/* && "$conda_real/" != /ijc/* ]]; then
+      problem="~/.conda is a link to ${conda_real:-a folder that does not exist}, outside the home and /ijc (the only storage the app's container mounts)"
+    elif ! { touch "$HOME/.conda/envs/.ood-write-test" && rm -f "$HOME/.conda/envs/.ood-write-test"; } 2>/dev/null; then
+      problem="~/.conda/envs (${conda_real}/envs) cannot be written"
+    fi
+    if [[ -n "$problem" ]]; then
       as_before=1; binds+=("$w/dot-conda:$HOME/.conda")
+      [[ -f "$OOD_ROOT/lib/ood_slurm.sh" ]] &&
+        ( source "$OOD_ROOT/lib/ood_slurm.sh"; ood_helpdesk_report conda "$problem" "module ${OOD_MODULE:-ood/jupyter} in a Slurm job" "$w" ) >/dev/null 2>&1
     fi
     for e in "$w"/dot-conda/envs/*/conda-meta; do
       [[ -z "$as_before" ]] || break
