@@ -811,10 +811,16 @@ def collect_reports(to=None):
     found = json.loads(cluster(f"python3 - {shlex.quote(REPORTS_BOX)}", input=REPORTS_READ).strip().splitlines()[-1])
     clean = lambda s: re.sub(r"[^\x20-\x7e\u00a0-\uffff]", " ", str(s))[:400]
     by_kind = {}
-    for r in found:
+    seen = set()
+    for r in sorted(found, key=lambda r: r["file"], reverse=True):   # newest first (the name has the date)
         if r.get("bad"):
             continue
         f = dict(l.split("=", 1) for l in r["text"].splitlines() if "=" in l)
+        # One line per user and cause: the app's own once-a-month stamp is in
+        # the user's home, which may be the very thing that is broken.
+        if (r["owner"], f.get("kind"), f.get("text")) in seen:
+            continue
+        seen.add((r["owner"], f.get("kind"), f.get("text")))
         kind = f.get("kind") if f.get("kind") in REPORT_HELP else "other"
         by_kind.setdefault(kind, []).append(
             f"- {clean(r['owner'])}: {clean(f.get('text', '(no description)'))}\n"
