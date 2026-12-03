@@ -99,6 +99,11 @@ case "${OOD_APP:-}" in
     # inside the image (not writable, or a link to storage that is not mounted
     # there), the app's folder is mounted over it, the layout the app had.
     # The helpdesk is told (ood_helpdesk_report), as from the app.
+    # (An empty, unwritable ~/.conda/envs was made while the home's permissions
+    # were wrong and keeps them: make it anew. rmdir only removes empty folders.)
+    if ! { touch "$HOME/.conda/envs/.ood-write-test" && rm -f "$HOME/.conda/envs/.ood-write-test"; } 2>/dev/null; then
+      rmdir "$HOME/.conda/envs" 2>/dev/null; rmdir "$HOME/.conda" 2>/dev/null; mkdir -p "$HOME/.conda/envs" 2>/dev/null
+    fi
     conda_real="$(readlink -f "$HOME/.conda" 2>/dev/null)"; home_real="$(readlink -f "$HOME")"; as_before=""; problem=""
     if [[ "$conda_real/" != "$home_real"/* && "$conda_real/" != /ijc/* ]]; then
       problem="~/.conda is a link to ${conda_real:-a folder that does not exist}, outside the home and /ijc (the only storage the app's container mounts)"

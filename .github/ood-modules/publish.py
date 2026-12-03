@@ -7,6 +7,7 @@ OnDemand apps use), then writes, as the nodes see them:
   MODULEPATH/ood/jupyter/<version>.lua, .../rstudio/<version>.lua  (+ .modulerc.lua: default = newest)
   MODULEPATH/ood/conda.lua      conda-forge conda for the envs in ~/.conda/envs
   ROOT/bin/ood-exec, ood-run, ood-shell; bin/<app>/python, Rscript, ... (run in the image)
+  ROOT/bin/ood-check-home       checks that a home folder works for the apps (for users and the helpdesk)
   ROOT/lib/ood_slurm.sh         the cluster's Slurm inside the images (from .github/ood-checks)
   ROOT/lib/ood-shell.rc         start-up file of ood-shell's shell
   ROOT/R/Rprofile.site, R/ood.R the RStudio app's R profile and helpers
@@ -199,7 +200,7 @@ def build(repo, dest, modulepath, out):
             files[f"root/bin/{mod}/{c}"] = shim(c)
     files["modules/ood/conda.lua"] = CONDA_MODULE.format(root=lua(dest))
     files["root/conda/condarc"] = CONDARC
-    for f in ("ood-exec", "ood-run", "ood-shell"):
+    for f in ("ood-exec", "ood-run", "ood-shell", "ood-check-home"):
         files[f"root/bin/{f}"] = (HERE / f).read_text()
     files["root/lib/ood-shell.rc"] = (HERE / "ood-shell.rc").read_text()
     files["root/lib/ood_slurm.sh"] = (repo / ".github/ood-checks/ood_slurm.sh").read_text()

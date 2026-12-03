@@ -799,9 +799,14 @@ Their session card shows a note saying that the helpdesk will contact them.
 
 What to do: make ~/.conda a real folder in their home, or a link to a folder
 under /ijc, that they can write to. If it "cannot be written", check the quota
-and the permissions of the home first. From the next Jupyter Lab session on,
-their existing environments are linked there automatically; nothing has to be
-reinstalled.""",
+and the permissions of the home first: folders made while the home's access
+list was wrong keep the wrong one. This shows which folders are affected (run
+it as the user; it changes nothing):
+
+  su - USER -c /opt/ohpc/pub/apps/ood/bin/ood-check-home
+
+From the next Jupyter Lab session after that, their existing environments are
+linked into ~/.conda/envs automatically; nothing has to be reinstalled.""",
 }
 
 
