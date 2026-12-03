@@ -47,14 +47,33 @@ _ood_slurm_login_env() {
 
 # Where .github/ood-modules/publish.py puts the files of the ood modules
 # (bin, lib, host-modules, catalog.tsv); the modulefiles themselves are in
-# /opt/ohpc/pub/modulefiles/ood, already on every node's MODULEPATH. The
-# public share is the older location.
+# /opt/ohpc/pub/modulefiles/ood, already on every node's MODULEPATH. (Never a
+# folder that every user can write, such as the public share: its scripts run
+# as whoever starts an app.)
 _ood_root() {
   local r
-  for r in "${OOD_ROOT:-}" /opt/ohpc/pub/apps/ood /ijc/PUBLIC/DATA/images/ood; do
+  for r in "${OOD_ROOT:-}" /opt/ohpc/pub/apps/ood; do
     [[ -n "$r" && -f "$r/catalog.tsv" ]] && { echo "$r"; return; }
   done
   echo /opt/ohpc/pub/apps/ood
+}
+
+# ood_helpdesk_report KIND TEXT APP STAMPDIR - tell the helpdesk about a
+# problem with this user's setup that the app worked around. Jobs on the nodes
+# cannot send mail, so this drops a small file in a shared folder; the release
+# bot (.github/release-bot) mails the helpdesk what it finds there and removes
+# it. At most once every 30 days per user, KIND and TEXT (stamp in STAMPDIR).
+# Never fails and never blocks the app.
+ood_helpdesk_report() {
+  local kind="$1" text="$2" app="${3:-}" stamp="${4:-$HOME}/.ood-reported-$1" box="${OOD_REPORTS_DIR:-/mnt/beegfs/public/.ood-reports}" f
+  [[ -d "$box" ]] || return 0
+  if [[ -n "$(find "$stamp" -mtime -30 2>/dev/null)" && "$(cat "$stamp" 2>/dev/null)" == "$text" ]]; then return 0; fi
+  f="$box/$kind-$(id -un)-$(date +%Y%m%d-%H%M%S)-$$.txt"
+  ( umask 027
+    printf 'kind=%s\nuser=%s\nhost=%s\njob=%s\napp=%s\ndate=%s\ntext=%s\n' "$kind" "$(id -un)" "$(hostname -s)" \
+      "${SLURM_JOB_ID:-}" "$app" "$(date '+%F %T')" "$text" > "$f" && chmod 640 "$f" ) 2>/dev/null &&
+    printf '%s' "$text" > "$stamp" 2>/dev/null
+  return 0
 }
 
 # _ood_slurm_get FILE VAR - a variable from a NUL-separated environment file.

@@ -63,6 +63,22 @@ Each run, before looking for new releases, the bot also:
 A failure there is emailed but does not stop the releases. Run both on
 demand with `release_bot.py --publish-modules [--ref BRANCH]`.
 
+## Reports for the helpdesk
+
+When an app works around a problem with a user's setup, it tells the
+helpdesk. Today there is one case: a `~/.conda` that Jupyter Lab cannot use
+inside its container (not writable, or a link to storage outside the home and
+`/ijc`), where the app keeps its old layout for that user.
+
+Jobs on the compute nodes cannot send mail, so the app
+(`ood_helpdesk_report` in `ood_slurm.sh`) drops a small file in
+`/mnt/beegfs/public/.ood-reports`, at most once a month per user and cause,
+and shows a note on the session card. Users can add files there but not list
+or read the folder. Each run, the bot mails what it finds to
+`helpdesk@carrerasresearch.org` (`HELPDESK_EMAIL` in the config changes it) in
+one message, naming each user by the file's owner, and removes the files.
+Run it on demand with `release_bot.py --collect-reports`.
+
 ## Running it
 
 It runs on a maintainer workstation as a daily systemd user timer, not as a
