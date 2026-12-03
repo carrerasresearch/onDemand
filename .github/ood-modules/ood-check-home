@@ -4,17 +4,16 @@
 #   ood-check-home                 # as the user, on the login node or any node
 #   su - USER -c /opt/ohpc/pub/apps/ood/bin/ood-check-home     # an admin, for USER
 #
-# The apps need, in the home and in the folders they keep there: files the
-# user can create, read back and delete, and whose permissions are the user's
-# own (Jupyter refuses to start otherwise). On the storage where homes are
-# being moved, these depend on the folder's access list, and folders made
-# while it was wrong keep the wrong one. This says which folders are fine and
-# which are not; it changes nothing (it creates and deletes one small file in
-# each folder it checks).
+# The apps need, in the home and in the folders they keep there, files the
+# user can create, read back and delete. On the storage where homes are being
+# moved, that depends on the folder's access list, and folders made while it
+# was wrong keep the wrong one. This says which folders are fine and which
+# are not; it changes nothing (it creates and deletes one small file in each
+# folder it checks).
 #
 # Published by .github/ood-modules/publish.py (master copy in the onDemand repo).
 user="$(id -un)"
-bad=0; conda_bad=0; jupyter_bad=0
+bad=0; conda_bad=0; jupyter_bad=0; acl_modes=""
 say() { printf '%-9s %s\n' "$1" "$2"; }
 
 # probe DIR - create, read back, check the mode Jupyter requires, delete.
@@ -25,12 +24,13 @@ probe() {
   if ! ( umask 077; printf 'x' > "$f" ) 2>/dev/null; then why="cannot create files"
   else
     [[ "$(cat "$f" 2>/dev/null)" == "x" ]] || why="cannot read back a file just created"
+    # On storage where permission bits are derived from an access list, chmod
+    # changes nothing and new files do not show mode 600. The apps cope with
+    # that (Jupyter keeps the files that need it on the node), so it is only
+    # noted, once, at the end.
     chmod 600 "$f" 2>/dev/null
     m="$(stat -c %a "$f" 2>/dev/null)"
-    # Jupyter's rule for its own files: mode 600, ignoring the owner's execute bit.
-    if [[ -z "$why" && -n "$m" ]] && (( (8#$m & 8#6677) != 8#600 )); then
-      why="new files show mode $m, not the owner-only 600 that Jupyter requires (here the mode comes from the folder's access list)"
-    fi
+    [[ -n "$m" ]] && (( (8#$m & 8#6677) != 8#600 )) && acl_modes="$m"
     rm -f "$f" 2>/dev/null; [[ -e "$f" ]] && why="${why:+$why; }cannot delete files"
   fi
   if [[ -n "$why" ]]; then say PROBLEM "$d: $why"; return 1; fi
@@ -65,6 +65,13 @@ conda_real="$(readlink -f "$HOME/.conda" 2>/dev/null)"; home_real="$(readlink -f
 if [[ ! -e "$HOME/.conda" ]]; then say ok "~/.conda does not exist yet: the apps create it"
 elif [[ "$conda_real/" == "$home_real"/* || "$conda_real/" == /ijc/* ]]; then say ok "$conda_real"
 else say PROBLEM "~/.conda is a link to $conda_real, outside the home and /ijc: the apps' containers do not mount it"; bad=1; conda_bad=1; fi
+
+if [[ -n "$acl_modes" ]]; then
+  echo
+  echo "Note: here new files show mode $acl_modes whatever chmod is asked (the permission bits come from the"
+  echo "folder's access list). The apps work with that. Programs that insist on owner-only bits, such as"
+  echo "ssh for the files in ~/.ssh, may complain."
+fi
 
 echo
 echo "== Result"
