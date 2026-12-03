@@ -156,7 +156,8 @@ ood_slurm_setup() {
   local info
   info="$(singularity exec "$image" sh -c 'cat /etc/passwd; echo "#OOD#"; cat /etc/group; echo "#OOD#";
            (ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null) | grep -c "libmunge\.so\.2 "; echo "#OOD#";
-           ldd --version 2>&1 | head -1 | grep -o "[0-9]\+\.[0-9]\+$"' 2>/dev/null)" \
+           ldd --version 2>&1 | head -1 | grep -o "[0-9]\+\.[0-9]\+$"; echo "#OOD#";
+           cat /etc/bash.bashrc 2>/dev/null; true' 2>/dev/null)" \
     || { _ood_slurm_warn "cannot read $image"; rm -rf "$dir"; return 0; }
   _ood_part() { awk -v k="$1" '/^#OOD#$/ {n++; next} n == k' <<< "$info"; }
   _ood_part 0 > "$dir/passwd"
@@ -229,6 +230,22 @@ ood_slurm_setup() {
     [[ -z "$skip" ]] && binds+=("$p")
   done < <(printf '%s\n' "${cands[@]}" | awk '{print length($0) "\t" $0}' | sort -n | cut -f2-)
   OOD_SLURM_BIND="$(IFS=,; echo "${binds[*]}"),$dir/passwd:/etc/passwd,$dir/group:/etc/group"
+  # Interactive shells in the container put this session's commands first on
+  # PATH and drop those of other sessions. RStudio restores a terminal with
+  # the environment it saved in an earlier session, PATH included, so its
+  # sbatch, ood-host, ... were that session's (and its job is gone). The
+  # image's own /etc/bash.bashrc, plus these lines, is mounted over it.
+  if [[ -n "$(_ood_part 4)" ]]; then
+    { _ood_part 4
+      cat <<EOF
+
+# Added by the OnDemand app (ood_slurm.sh) for this session.
+_ood_p=""; _ood_ifs="\$IFS"; IFS=:
+for _ood_e in \$PATH; do case "\$_ood_e" in */ood-slurm/bin) ;; *) _ood_p="\${_ood_p:+\$_ood_p:}\$_ood_e" ;; esac; done
+IFS="\$_ood_ifs"; PATH="$dir/bin:\$_ood_p"; export PATH; unset _ood_p _ood_e _ood_ifs
+EOF
+    } > "$dir/bash.bashrc" && OOD_SLURM_BIND="$OOD_SLURM_BIND,$dir/bash.bashrc:/etc/bash.bashrc"
+  fi
   # A libmunge for the image goes where its loader looks anyway, so the
   # commands (and the jobs they submit) need no extra library path.
   [[ -f "$dir/lib/libmunge.so.2" ]] && OOD_SLURM_BIND="$OOD_SLURM_BIND,$dir/lib/libmunge.so.2:/usr/lib/x86_64-linux-gnu/libmunge.so.2"
