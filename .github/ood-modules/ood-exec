@@ -159,10 +159,15 @@ case "${OOD_APP:-}" in
 esac
 
 benv=()
-for e in "${envs[@]}" SLURM_JOB_ID="$SLURM_JOB_ID"; do
+for e in "${envs[@]}"; do
   benv+=(--env "$e")
 done
-# Only when set: an empty value is not the same as none for code that reads them.
-[[ -z "${SLURM_CPUS_PER_TASK+x}" ]] || benv+=(--env "SLURM_CPUS_PER_TASK=$SLURM_CPUS_PER_TASK")
-[[ -z "${CUDA_VISIBLE_DEVICES+x}" ]] || benv+=(--env "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES")
+# The job's own Slurm variables, as a script run directly in the job sees
+# them: SLURM_ARRAY_TASK_ID, SLURM_CPUS_PER_TASK, SLURM_JOB_NAME, ... Only
+# those that are set (an empty value is not the same as none), and not the
+# functions bash exports. Jobs submitted from inside do not inherit them: the
+# Slurm commands there start from the login environment.
+for v in $(compgen -e | grep -E '^(SLURM_|SLURMD_NODENAME$|CUDA_VISIBLE_DEVICES$)'); do
+  benv+=(--env "$v=${!v}")
+done
 exec singularity "${args[@]}" -B "$(IFS=,; echo "${binds[*]}")" "${benv[@]}" "$OOD_IMAGE" ${launcher[@]+"${launcher[@]}"} "$@"
