@@ -301,7 +301,11 @@ EOF
 # app's container, inside this session's job ${SLURM_JOB_ID:-?}: host tools and
 # \`module load\` work there as in a cluster shell.
 if [[ \$# -eq 0 ]]; then set -- bash -c 'exec 3>&2 2>/dev/null; exec bash --rcfile "\$0" -i' "$dir/ood-host.rc"; pty=(--pty); else pty=(); [[ -t 0 && -t 1 ]] && pty=(--pty); fi
-exec "$dir/bin/srun" --jobid="${SLURM_JOB_ID:-}" --overlap -N1 -n1 --chdir="\$PWD" "\${pty[@]}" env TERM="\${TERM:-xterm}" "\$@"
+# The job this terminal is really in, from its cgroup: a terminal that the
+# app restored from an earlier session still has that session's PATH (this
+# file), whose job is gone.
+job="\$(sed -n 's#.*/job_\\([0-9][0-9]*\\).*#\\1#p' /proc/self/cgroup 2>/dev/null | head -1)"
+exec "$dir/bin/srun" --jobid="\${job:-\${SLURM_JOB_ID:-${SLURM_JOB_ID:-}}}" --overlap -N1 -n1 --chdir="\$PWD" "\${pty[@]}" env TERM="\${TERM:-xterm}" "\$@"
 EOF
   chmod 755 "$dir/bin/ood-host"
   # ood-run / ood-shell (module load ood/...) with this session's image as the
