@@ -310,6 +310,10 @@ unset _ood_f
 # that request, so an open ood-host shell would hold the finished job, its
 # CPUs and memory, all that time. Leave at once instead.
 trap 'exit 143' TERM
+# Make it visible that this shell is on the node, outside the app.
+PS1="(host) $PS1"
+ood-host() { echo "You are already on the node, outside the app. Type exit to go back to the app's terminal."; }
+echo "You are on $(hostname -s), outside the app, inside this session's job. Cluster modules work here; type exit to go back to the app's terminal."
 EOF
   cat > "$dir/bin/ood-host" <<EOF
 #!/bin/bash
@@ -317,7 +321,20 @@ EOF
 # Runs COMMAND (default: an interactive shell) on $(hostname), outside the
 # app's container, inside this session's job ${SLURM_JOB_ID:-?}: host tools and
 # \`module load\` work there as in a cluster shell.
-if [[ \$# -eq 0 ]]; then set -- bash -c 'exec 3>&2 2>/dev/null; exec bash --rcfile "\$0" -i' "$dir/ood-host.rc"; pty=(--pty); else pty=(); [[ -t 0 && -t 1 ]] && pty=(--pty); fi
+case "\${1:-}" in
+  -h|--help)
+    cat <<'USAGE'
+Usage: ood-host              open a shell on this node, outside the app
+       ood-host COMMAND...   run COMMAND there, for example:
+                             ood-host bash -c 'module load BCFtools && bcftools --version'
+It runs inside this session's job, so it shares the session's CPUs and memory.
+All cluster modules work there. Type exit to come back.
+USAGE
+    exit 0 ;;
+esac
+# (The shell's own exit status is not passed on: leaving after a failed
+# command is not an error of ood-host.)
+if [[ \$# -eq 0 ]]; then set -- bash -c 'exec 3>&2 2>/dev/null; bash --rcfile "\$0" -i; exit 0' "$dir/ood-host.rc"; pty=(--pty); else pty=(); [[ -t 0 && -t 1 ]] && pty=(--pty); fi
 # The job this terminal is really in, from its cgroup: a terminal that the
 # app restored from an earlier session still has that session's PATH (this
 # file), whose job is gone.
