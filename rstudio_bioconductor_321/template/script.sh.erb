@@ -82,7 +82,13 @@ fi
 # (paths under them keep working even if the Slurm setup above fails); the
 # setup's own copies of those two are dropped to avoid mounting them twice.
 OOD_SLURM_BIND="$(tr ',' '\n' <<< "$OOD_SLURM_BIND" | grep -v -x -e /opt/software -e /opt/ohpc | paste -sd, -)"
-export SINGULARITY_BINDPATH="${workdir}/run:/run,${workdir}/database.conf:/etc/rstudio/database.conf,${workdir}/rsession.sh:/etc/rstudio/rsession.sh,${workdir}/var/lib/rstudio-server:/var/lib/rstudio-server,/ijc:/ijc,/opt/ohpc:/opt/ohpc,/opt/software:/opt/software,/usr/local/bin/lua:/usr/local/bin/lua${OOD_SLURM_BIND:+,$OOD_SLURM_BIND}"
+# The rsession wrapper is this session's own file. It names this session's
+# folder (R profile, Slurm commands), so a copy shared by all sessions of a
+# version, as ${workdir}/rsession.sh was, would point a session that is
+# already running at the latest one. That shared file is left as it is, for
+# the sessions started before this change.
+export RSESSION_WRAPPER_FILE="${OOD_SESSION_DIR:-$PWD}/rsession.sh"
+export SINGULARITY_BINDPATH="${workdir}/run:/run,${workdir}/database.conf:/etc/rstudio/database.conf,${RSESSION_WRAPPER_FILE}:/etc/rstudio/rsession.sh,${workdir}/var/lib/rstudio-server:/var/lib/rstudio-server,/ijc:/ijc,/opt/ohpc:/opt/ohpc,/opt/software:/opt/software,/usr/local/bin/lua:/usr/local/bin/lua${OOD_SLURM_BIND:+,$OOD_SLURM_BIND}"
 
 mkdir -p -m 700 ${workdir}/run ${workdir}/tmp ${workdir}/var/lib/rstudio-server
 cat > ${workdir}/database.conf <<END
@@ -91,7 +97,6 @@ directory=/var/lib/rstudio-server
 END
 
 # Generate an `rsession` wrapper script
-export RSESSION_WRAPPER_FILE="${workdir}/rsession.sh"
 (
 umask 077
 sed 's/^ \{2\}//' > "${RSESSION_WRAPPER_FILE}" << EOL

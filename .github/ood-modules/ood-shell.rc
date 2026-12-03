@@ -10,3 +10,8 @@ if [ -n "$_ood_prefix" ] && [ -r /opt/conda/etc/profile.d/conda.sh ] && [ "${CON
   conda activate "$_ood_prefix"
 fi
 unset _ood_prefix
+# When the job is cancelled or reaches its time limit, Slurm asks the processes
+# to stop and waits (KillWait, minutes on this cluster) before killing them.
+# An interactive bash ignores that request and would hold the finished job all
+# that time: leave at once instead.
+trap 'exit 143' TERM
