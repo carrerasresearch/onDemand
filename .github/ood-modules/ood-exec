@@ -129,12 +129,6 @@ case "${OOD_APP:-}" in
     binds+=("$w/dot-conda/condarc:$HOME/.condarc")
     envs+=(PYTHONUSERBASE="$w/python-libs" CONDA_ENVS_PATH="$HOME/.conda/envs:/opt/conda/envs:$w/conda-envs"
            JUPYTER_DATA_DIR="$w/jupyter-data" R_LIBS_USER="$w/R/user-libs")
-    # Jupyter's runtime files (kernels started by nbconvert, papermill, ...)
-    # in the job's private folder on the node, as in the app: Jupyter needs
-    # owner-only permission bits there, which the moved homes cannot show.
-    if [[ -n "$sdir" ]] && mkdir -p -m 700 "$sdir/jupyter-runtime" 2>/dev/null; then
-      binds+=("$sdir/jupyter-runtime:/opt/ood-jupyter-runtime"); envs+=(JUPYTER_RUNTIME_DIR=/opt/ood-jupyter-runtime)
-    fi
     inner_path="$inner_path:/opt/cellranger:/opt/cellranger-arc:/opt/cellranger-9.0.1:/opt/cellranger-arc-2.0.2:/opt/conda/bin"
     envs+=(PATH="$inner_path")
     launcher=(bash --norc -c 'source /opt/conda/etc/profile.d/conda.sh && conda activate "$0" && exec "$@"' "${conda_env:-/opt/conda/envs/jlab-env}")

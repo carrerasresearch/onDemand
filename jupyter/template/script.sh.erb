@@ -239,18 +239,8 @@ export SINGULARITYENV_LANG=C.UTF-8
 
 #  --env PYTHONPATH="${python_site_packages}" \
 
-# Jupyter's own runtime files (cookie secret, server and kernel connection
-# files) go to a private folder on this node, not to the home. Jupyter refuses
-# to start unless those files show owner-only permission bits, and on storage
-# where the bits are derived from an access list (the homes moved to
-# /ijc/HOMEDIR) they never do, whatever chmod is asked. The files only matter
-# on this node while the session runs; the folder is removed when it ends.
-OOD_JUPYTER_RT="$(umask 077; mktemp -d "/tmp/ood-$(id -un)-${SLURM_JOB_ID:-0}-jupyter-runtime.XXXXXX" 2>/dev/null)"
-[[ -n "$OOD_JUPYTER_RT" ]] && trap 'rm -rf "$OOD_JUPYTER_RT"' EXIT
-
 set -x
 singularity exec ${SINGULARITY_GPU_FLAG} --cleanenv \
-  ${OOD_JUPYTER_RT:+-B "$OOD_JUPYTER_RT:/opt/ood-jupyter-runtime" --env JUPYTER_RUNTIME_DIR=/opt/ood-jupyter-runtime} \
   -B "${workdir}/tmp-home:/tmp" \
   -B "${workdir}:${workdir}" \
   -B "${workdir}/dot-local:${HOME}/.local" \
