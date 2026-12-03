@@ -284,6 +284,11 @@ _ood_f=""
 for _ood_f in ~/.bash_profile ~/.bash_login ~/.profile ~/.bashrc; do [ -r "$_ood_f" ] && break; _ood_f=""; done
 [ -n "$_ood_f" ] && . "$_ood_f"
 unset _ood_f
+# When the session ends, Slurm asks the processes to stop and waits (KillWait,
+# minutes on this cluster) before killing them. An interactive bash ignores
+# that request, so an open ood-host shell would hold the finished job, its
+# CPUs and memory, all that time. Leave at once instead.
+trap 'exit 143' TERM
 EOF
   cat > "$dir/bin/ood-host" <<EOF
 #!/bin/bash
