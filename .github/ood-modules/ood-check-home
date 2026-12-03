@@ -1,0 +1,79 @@
+#!/bin/bash
+# ood-check-home - check that a home folder works for the OnDemand apps.
+#
+#   ood-check-home                 # as the user, on the login node or any node
+#   su - USER -c /opt/ohpc/pub/apps/ood/bin/ood-check-home     # an admin, for USER
+#
+# The apps need, in the home and in the folders they keep there: files the
+# user can create, read back and delete, and whose permissions are the user's
+# own (Jupyter refuses to start otherwise). On the storage where homes are
+# being moved, these depend on the folder's access list, and folders made
+# while it was wrong keep the wrong one. This says which folders are fine and
+# which are not; it changes nothing (it creates and deletes one small file in
+# each folder it checks).
+#
+# Published by .github/ood-modules/publish.py (master copy in the onDemand repo).
+user="$(id -un)"
+bad=0; conda_bad=0; jupyter_bad=0
+say() { printf '%-9s %s\n' "$1" "$2"; }
+
+# probe DIR - create, read back, check the mode Jupyter requires, delete.
+probe() {
+  local d="$1" f m why=""
+  [[ -d "$d" ]] || return 2
+  f="$d/.ood-check-home.$$"
+  if ! ( umask 077; printf 'x' > "$f" ) 2>/dev/null; then why="cannot create files"
+  else
+    [[ "$(cat "$f" 2>/dev/null)" == "x" ]] || why="cannot read back a file just created"
+    chmod 600 "$f" 2>/dev/null
+    m="$(stat -c %a "$f" 2>/dev/null)"
+    # Jupyter's rule for its own files: mode 600, ignoring the owner's execute bit.
+    if [[ -z "$why" && -n "$m" ]] && (( (8#$m & 8#6677) != 8#600 )); then
+      why="new files show mode $m, not the owner-only 600 that Jupyter requires (here the mode comes from the folder's access list)"
+    fi
+    rm -f "$f" 2>/dev/null; [[ -e "$f" ]] && why="${why:+$why; }cannot delete files"
+  fi
+  if [[ -n "$why" ]]; then say PROBLEM "$d: $why"; return 1; fi
+  say ok "$d"; return 0
+}
+
+echo "Home of $user: $HOME -> $(readlink -f "$HOME")"
+echo
+echo "== The home and the folders the apps use"
+probe "$HOME" || bad=1
+for d in "$HOME/.conda" "$HOME/.conda/envs" "$HOME/.lmod.d/.cache" "$HOME/.local/share/rstudio" "$HOME/.cache" \
+         "$HOME"/jupyterlab_ood "$HOME"/jupyterlab_ood/{python-libs,dot-conda,conda-envs,jupyter-data,jupyter-data/runtime,jupyter-data/kernels,dot-local,dot-jupyter,dot-cache,R/user-libs,tmp,run} \
+         "$HOME"/rstudio_server_* "$HOME"/rstudio_server_*/{R/user-libs,var/lib/rstudio-server,run,tmp}; do
+  probe "$d"; rc=$?
+  [[ $rc == 1 ]] || continue
+  bad=1
+  case "$d" in "$HOME/.conda"*) conda_bad=1 ;; *jupyter*) jupyter_bad=1 ;; esac
+done
+
+echo
+echo "== Files the user cannot read in those folders (made while the permissions were wrong)"
+n=0
+while IFS= read -r -d '' f; do
+  head -c 1 "$f" >/dev/null 2>&1 && continue   # (a real read: the permission test alone can be wrong on this storage)
+  n=$((n + 1)); [[ $n -le 10 ]] && say PROBLEM "$f"
+done < <(find "$HOME/.lmod.d" "$HOME/.conda" "$HOME/jupyterlab_ood/jupyter-data" "$HOME/jupyterlab_ood/dot-conda" -maxdepth 3 -type f ! -readable -print0 2>/dev/null)
+if [[ $n -gt 0 ]]; then bad=1; [[ $n -gt 10 ]] && echo "          ... and $((n - 10)) more"; else say ok "none"; fi
+
+echo
+echo "== Where ~/.conda is"
+conda_real="$(readlink -f "$HOME/.conda" 2>/dev/null)"; home_real="$(readlink -f "$HOME")"
+if [[ ! -e "$HOME/.conda" ]]; then say ok "~/.conda does not exist yet: the apps create it"
+elif [[ "$conda_real/" == "$home_real"/* || "$conda_real/" == /ijc/* ]]; then say ok "$conda_real"
+else say PROBLEM "~/.conda is a link to $conda_real, outside the home and /ijc: the apps' containers do not mount it"; bad=1; conda_bad=1; fi
+
+echo
+echo "== Result"
+[[ "$(probe "$HOME" >/dev/null; echo $?)" == 0 ]] || { jupyter_bad=1; conda_bad=1; }
+if [[ $jupyter_bad == 0 ]]; then say ok "Jupyter Lab can start"; else say PROBLEM "Jupyter Lab will not start until the folders above are fixed"; fi
+if [[ $conda_bad == 0 ]]; then say ok "conda environments are shared between Jupyter Lab, VS Code, Slurm jobs and the cluster (~/.conda/envs)"
+else say PROBLEM "Jupyter Lab keeps its conda environments in ~/jupyterlab_ood/dot-conda, not shared, until ~/.conda/envs works"; fi
+if [[ $bad == 0 ]]; then echo "Everything is fine."; else
+  echo "To fix: on the storage, apply the user's access entry to the home again, including the folders and files"
+  echo "that already exist (the ones listed above). Then run this again."
+fi
+exit $bad

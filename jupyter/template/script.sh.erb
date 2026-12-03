@@ -62,6 +62,12 @@ OOD_OLD_ENV_BINDS=""
 # user keeps the layout the app always had: its own folder mounted over
 # ~/.conda. (A real write test: on some homes `test -w` says no when writes work.)
 # The helpdesk is told (further down, once ood_slurm.sh is loaded).
+# An empty ~/.conda/envs (or ~/.conda) that cannot be written was made while
+# the home's permissions were wrong and keeps them: make it anew, so it takes
+# the home's current ones. (rmdir only removes empty folders.)
+if ! { touch "${HOME}/.conda/envs/.ood-write-test" && rm -f "${HOME}/.conda/envs/.ood-write-test"; } 2>/dev/null; then
+  rmdir "${HOME}/.conda/envs" 2>/dev/null; rmdir "${HOME}/.conda" 2>/dev/null; mkdir -p "${HOME}/.conda/envs" 2>/dev/null
+fi
 OOD_CONDA_AS_BEFORE=""; OOD_CONDA_PROBLEM=""
 conda_real="$(readlink -f "${HOME}/.conda" 2>/dev/null)"; home_real="$(readlink -f "${HOME}")"
 if [[ "$conda_real/" != "$home_real"/* && "$conda_real/" != /ijc/* ]]; then
@@ -130,7 +136,7 @@ OOD_SLURM_BIND=""; OOD_SLURM_PATH=""
 if [[ -n "$OOD_CONDA_AS_BEFORE" ]]; then
   cat > "${OOD_SESSION_DIR:-$PWD}/ood_notice.md" <<EOF
 **Your conda folder cannot be used inside this app:** ${OOD_CONDA_PROBLEM}.
-Everything works as before: your conda environments stay in \`${workdir}/dot-conda\`. But they are not shared with VS Code, Slurm jobs or the cluster's conda, and they do not appear as kernels automatically. The helpdesk has been told and will contact you; nothing will need to be reinstalled.
+Everything works as before: your conda environments stay in \`${workdir}/dot-conda\`. But they are not shared with VS Code, Slurm jobs or the cluster's conda, and they do not appear as kernels automatically. The helpdesk has been told and will contact you; nothing will need to be reinstalled. To see what is wrong, run \`/opt/ohpc/pub/apps/ood/bin/ood-check-home\` in a cluster shell.
 EOF
   [[ "$(type -t ood_helpdesk_report)" == function ]] && ood_helpdesk_report conda "$OOD_CONDA_PROBLEM" "Jupyter Lab" "$workdir"
 fi
