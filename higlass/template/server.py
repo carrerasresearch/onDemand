@@ -30,6 +30,7 @@ import os
 import sys
 import threading
 import time
+import warnings
 from collections import OrderedDict
 
 import h5py
@@ -341,6 +342,10 @@ def main():
         config = json.load(f)
     # clodius logs every BED tile at INFO; keep its warnings only
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s")
+    # clodius tries float16 for each tile and falls back to float32 when the
+    # values do not fit (balanced maps at coarse zoom): correct tiles, but a
+    # RuntimeWarning per tile in the session log.
+    warnings.filterwarnings("ignore", "overflow encountered in cast", RuntimeWarning, "clodius")
     log.setLevel(logging.INFO)
     session = Session(config)
     for ts in session.tilesets.values():

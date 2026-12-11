@@ -66,13 +66,14 @@ while IFS= read -r line || [[ -n "$line" ]]; do
         ood_fail "A BED file needs an index" \
 "\`${real}\` is larger than 20 MB, so HiGlass needs to read it through a tabix index instead of loading it whole.
 
-**What to do:** sort it, compress it with bgzip and index it once, for example in *Clusters → Shell* (inside a job: \`srun -p test2 --pty bash\`):
+**What to do:** sort it, compress it with bgzip and index it once. In *Clusters → Shell*, go to the file's folder and run:
 
 \`\`\`
-singularity exec ${HG_IMAGE} python3 -c \"import pysam; pysam.tabix_index('$(basename "$real")', preset='bed')\"
+srun -p test2 -n 1 -c 1 --mem=4G -t 1:00:00 bash -c 'source /etc/profile.d/lmod.sh; module load singularity
+  singularity exec -B /ijc -B /mnt/beegfs ${HG_IMAGE} python3 -c \"import pysam; pysam.tabix_index(\\\"$(basename "$real")\\\", preset=\\\"bed\\\", keep_original=True)\"'
 \`\`\`
 
-run in the file's folder. It writes \`$(basename "$real").gz\` and \`.gz.tbi\`; give the \`.gz\` file in the form."
+It writes \`$(basename "$real").gz\` and \`.gz.tbi\` next to it (the original stays); give the \`.gz\` file in the form."
       fi
       ;;
     *.cool)
@@ -82,8 +83,9 @@ run in the file's folder. It writes \`$(basename "$real").gz\` and \`.gz.tbi\`; 
 **What to do:** convert it once with \`cooler zoomify\` (this keeps the original), in a job with a few cores, writing to a folder of yours:
 
 \`\`\`
-srun -p test2 -c 4 --mem=16G -t 2:00:00 singularity exec -B /ijc -B /mnt/beegfs ${HG_IMAGE} \\
-  cooler zoomify -p 4 -o /path/to/your/folder/$(basename "${real%.*}").mcool ${real}
+srun -p test2 -n 1 -c 4 --mem=16G -t 2:00:00 bash -c 'source /etc/profile.d/lmod.sh; module load singularity
+  singularity exec -B /ijc -B /mnt/beegfs ${HG_IMAGE} cooler zoomify -p 4 \\
+    -o /path/to/your/folder/$(basename "${real%.*}").mcool ${real}'
 \`\`\`
 
 Then give the \`.mcool\` file in the form."
