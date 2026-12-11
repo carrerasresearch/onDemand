@@ -1,0 +1,10 @@
+---
+name: HiGlass
+description: |
+  HiGlass for exploring Hi-C contact maps (.mcool) with smooth zooming, side by side with
+  bigWig and BED tracks. The files are read where they are on the cluster, a tile at a time:
+  nothing is uploaded, copied or converted.
+category: Interactive Apps
+subcategory: Genomics
+role: batch_connect
+icon: fa://th

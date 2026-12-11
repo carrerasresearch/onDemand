@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<!--
+  HiGlass page for the OnDemand HiGlass app.
+
+  Served at /<secret>/ by server.py. It asks the server which files this
+  session shows (api/v1/ood-session/), builds a HiGlass view config for them,
+  and saves the view (position, zoom, tracks) back to the session directory
+  as you work, so reopening the page continues where you left off. All URLs
+  are relative to this page, so it works behind OOD's /rnode/<host>/<port>/
+  proxy; HiGlass gets the absolute form, built here from the page's address.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HiGlass</title>
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; font-size: 14px; }
+  body { display: flex; flex-direction: column; }
+  #bar { display: flex; align-items: center; gap: .75rem; padding: .3rem .75rem;
+         border-bottom: 1px solid #ddd; background: #fafafa; color: #555; flex-wrap: wrap; }
+  #bar b { color: #222; }
+  #bar button { font: inherit; padding: .15rem .6rem; cursor: pointer; }
+  #status { margin-left: auto; font-size: 12px; }
+  #main { position: relative; flex: 1; min-height: 0; }
+  #hg { position: absolute; inset: 0; overflow: auto; }
+  #error { display: none; margin: 2rem; padding: 1rem; border: 1px solid #e0b4b4;
+           background: #fff6f6; color: #9f3a38; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <b>HiGlass</b>
+  <span id="files"></span>
+  <button id="reset" title="Discard the saved view and start again from the files of this session">Reset view</button>
+  <span id="status"></span>
+</div>
+<div id="main"><div id="hg"></div><div id="error"></div></div>
+
+<script src="static/hglib.js"></script>
+<script>
+"use strict";
+const API = new URL("api/v1", document.baseURI).href;
+const statusEl = document.getElementById("status");
+
+function showError(msg) {
+  const e = document.getElementById("error");
+  e.textContent = msg;
+  e.style.display = "block";
+  document.getElementById("hg").style.display = "none";
+}
+
+async function getJSON(path) {
+  const r = await fetch(path, { credentials: "same-origin", cache: "no-store" });
+  if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+  return r.json();
+}
+
+// "chr3", "chr3:1000000-2000000" or "chr3:1,000,000-2,000,000" -> absolute
+// genome coordinates, using the chromosome order of the reference file.
+function regionToDomain(region, chromsizes) {
+  if (!region) return null;
+  const m = region.replace(/,/g, "").trim().match(/^([^:\s]+)(?::(\d+)(?:-(\d+))?)?$/);
+  if (!m) return null;
+  let offset = 0;
+  for (const [chrom, size] of chromsizes) {
+    if (chrom === m[1]) {
+      const start = m[2] !== undefined ? Math.max(0, +m[2]) : 0;
+      const end = m[3] !== undefined ? Math.min(+size, +m[3]) : +size;
+      return end > start ? [offset + start, offset + end] : null;
+    }
+    offset += +size;
+  }
+  return null;
+}
+
+function track1d(f, orientation) {
+  const h = orientation === "horizontal";
+  const base = { server: API, tilesetUid: f.uuid, uid: `${f.uuid}-${orientation}` };
+  const label = { name: f.name, labelPosition: h ? "topLeft" : "bottomRight", labelColor: "black",
+                  labelTextOpacity: 0.6, showMousePosition: true };
+  if (f.datatype === "vector") {
+    return { ...base, type: `${orientation}-bar`, [h ? "height" : "width"]: 50,
+             options: { ...label, barFillColor: "#4a6fa5", valueScaling: "linear",
+                        [h ? "axisPositionHorizontal" : "axisPositionVertical"]: h ? "right" : "bottom" } };
+  }
+  return { ...base, type: h ? "bedlike" : "vertical-bedlike", [h ? "height" : "width"]: 40,
+           options: { ...label, fillColor: "#5b8c5a", fillOpacity: 0.6 } };
+}
+
+function buildViewconf(s) {
+  const matrices = s.files.filter((f) => f.datatype === "matrix");
+  const tracks1d = s.files.filter((f) => f.datatype !== "matrix");
+  const ref = s.reference;
+  const domain = regionToDomain(s.region, s.chromsizes) ||
+                 (s.genome_length ? [0, s.genome_length] : null);
+  const nViews = Math.max(1, matrices.length);
+  const perRow = Math.min(nViews, 3);
+  const w = Math.floor(12 / perRow);
+  const search = ref ? { autocompleteServer: API, chromInfoServer: API, chromInfoId: ref, visible: true } : undefined;
+  const chromLabels = (o) => ref ? [{
+    uid: `chroms-${o}`, type: `${o}-chromosome-labels`, server: API, tilesetUid: ref,
+    [o === "horizontal" ? "height" : "width"]: 30, options: { color: "#555", fontSize: 12 } }] : [];
+
+  const views = [];
+  for (let i = 0; i < nViews; i++) {
+    const m = matrices[i];
+    const uid = `view${i}`;
+    const view = {
+      uid,
+      layout: { w, h: 12, x: (i % perRow) * w, y: Math.floor(i / perRow) * 12 },
+      tracks: {
+        top: [...chromLabels("horizontal"), ...tracks1d.map((f) => track1d(f, "horizontal"))],
+        left: m ? [...chromLabels("vertical"), ...tracks1d.map((f) => track1d(f, "vertical"))] : [],
+        center: m ? [{
+          uid: `center-${i}`, type: "combined",
+          contents: [
+            { uid: `heatmap-${i}`, type: "heatmap", server: API, tilesetUid: m.uuid,
+              options: { name: m.name, labelPosition: "bottomRight", showMousePosition: true,
+                         colorRange: ["white", "rgba(245,166,35,1.0)", "rgba(208,2,27,1.0)", "black"],
+                         heatmapValueScaling: "log", colorbarPosition: "topRight", maxZoom: null } },
+            ...(ref ? [{ uid: `grid-${i}`, type: "2d-chromosome-grid", server: API, tilesetUid: ref,
+                         options: { lineStrokeWidth: 1, lineStrokeColor: "grey" } }] : []),
+          ],
+        }] : [],
+        right: [], bottom: [], whole: [], gallery: [],
+      },
+    };
+    if (search) view.genomePositionSearchBox = search;
+    if (domain) { view.initialXDomain = domain; view.initialYDomain = domain; }
+    views.push(view);
+  }
+
+  const vc = { editable: true, zoomFixed: false, trackSourceServers: [API], exportViewUrl: `${API}/ood-viewconf/`, views };
+  if (views.length > 1) {
+    // Compare samples: the views move and zoom together (View menu > Unlock to separate them).
+    const locksByViewUid = Object.fromEntries(views.map((v) => [v.uid, "samples"]));
+    const c = domain ? (domain[0] + domain[1]) / 2 : 0;
+    const lock = { uid: "samples", ...Object.fromEntries(views.map((v) => [v.uid, [c, c, 1]])) };
+    vc.zoomLocks = { locksByViewUid, locksDict: { samples: lock } };
+    vc.locationLocks = { locksByViewUid, locksDict: { samples: lock } };
+  }
+  return vc;
+}
+
+let saveTimer = null;
+function scheduleSave(viewconfString) {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try {
+      const r = await fetch("api/v1/ood-viewconf/", { method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" }, body: viewconfString });
+      statusEl.textContent = r.ok ? `View saved ${new Date().toLocaleTimeString()}` : "View not saved";
+    } catch (e) { statusEl.textContent = "View not saved"; }
+  }, 1500);
+}
+
+async function start() {
+  if (!window.hglib) return showError("The HiGlass library did not load (static/hglib.js).");
+  let s, saved;
+  try {
+    [s, saved] = await Promise.all([getJSON("api/v1/ood-session/"), getJSON("api/v1/ood-viewconf/")]);
+  } catch (e) { return showError(`Could not reach this session's server: ${e.message}`); }
+  if (s.error) return showError(`Could not open a file of this session:\n${s.error}`);
+  document.getElementById("files").textContent = s.files.map((f) => f.name).join(" · ");
+  document.getElementById("reset").onclick = async () => {
+    if (!confirm("Discard the saved view and start again from this session's files?")) return;
+    await fetch("api/v1/ood-viewconf/", { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" }, body: "null" });
+    location.reload();
+  };
+
+  const viewconf = saved && saved.views ? saved : buildViewconf(s);
+  const hgv = await hglib.viewer(document.getElementById("hg"), viewconf, { bounded: true });
+  // "viewConfig" fires when tracks or views change; panning and zooming only
+  // fire "location", per view.
+  const save = () => scheduleSave(hgv.exportAsViewConfString());
+  const watched = new Set();
+  const watch = (views) => {
+    for (const v of views) if (!watched.has(v.uid)) { watched.add(v.uid); hgv.on("location", save, v.uid); }
+  };
+  watch(viewconf.views);
+  hgv.on("viewConfig", (s) => { try { watch(JSON.parse(s).views || []); } catch (e) {} save(); });
+  window.hgv = hgv; // for the browser console
+}
+start();
+</script>
+</body>
+</html>

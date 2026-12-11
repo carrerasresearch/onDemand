@@ -1,0 +1,32 @@
+---
+cluster: minastirith
+form:
+  - files
+  - region
+  - bc_num_hours
+  - bc_email_on_started
+attributes:
+  files:
+    label: Files
+    widget: text_area
+    value: ""
+    required: true
+    help: |
+      One path per line, for example `/ijc/LABS/MYLAB/hic/sample_A.mcool`. Paths starting
+      with `~/` are in your home.
+
+      - **`.mcool`** (multi-resolution cooler): each one opens as a contact map. Several maps
+        open side by side and move together.
+      - **`.bigWig` / `.bw`**: signal tracks along the maps.
+      - **`.bed`, `.bed.gz`**: interval tracks. Files over 20 MB need to be bgzip-compressed
+        with a tabix index (`.bed.gz.tbi`) next to them.
+
+      A single-resolution `.cool` must be turned into an `.mcool` once with `cooler zoomify`;
+      the session card explains how if you give one. The files are read-only for this session.
+  region:
+    label: Start at (optional)
+    widget: text_field
+    value: ""
+    help: |
+      A chromosome or region to open on, such as `chr8` or `chr8:126,000,000-130,000,000`.
+      Leave empty for the whole genome. You can type another region in the box above each map.

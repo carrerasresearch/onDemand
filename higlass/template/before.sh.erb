@@ -1,0 +1,138 @@
+<%- require 'shellwords' -%>
+# This script (`before.sh.erb`) is sourced directly into the main Bash script
+# that is run when the batch job starts up, before `script.sh` is forked off.
+#
+# We MUST supply $port (and $password) so OnDemand can connect back; $host is
+# already defined. It checks the files from the form and writes the server's
+# configuration (hg_config.json); nothing here opens or reads the files.
+
+# Export the module function if it exists
+[[ $(type -t module) == "function" ]] && export -f module
+
+# Start-up checks with messages for the session card (ood_checks.sh).
+source ./ood_checks.sh
+ood_check_home
+
+# Find available port to run server on
+export port=$(find_port)
+
+# Per-session secret. The server answers only under /<password>/ and 404 to
+# anything else: OOD lets any logged-in user reach /rnode/<host>/<port>/, and
+# the port is reachable from the cluster network, so without it anyone could
+# read this user's files while the job runs.
+export password="$(create_passwd 32)"
+
+HG_IMAGE="/ijc/PUBLIC/DATA/images/higlass_web_v1.sif"
+export HG_IMAGE
+
+files_text=<%= Shellwords.escape(context.files.to_s) %>
+region=<%= Shellwords.escape(context.region.to_s.strip) %>
+
+# Characters that would break the JSON config or Singularity's -B src:dst,src2
+# syntax. Paths with them are rare; the message says what to do.
+bad_chars='[[:cntrl:]"\`,:]'
+case_note="Rename the file or its folder (or link it from a folder without those characters), then launch again."
+
+hg_files=""      # JSON list entries
+HG_BINDS=""      # folders to bind read-only, one per line
+n=0
+while IFS= read -r line || [[ -n "$line" ]]; do
+  line="${line%$'\r'}"
+  line="${line#"${line%%[![:space:]]*}"}"   # trim
+  line="${line%"${line##*[![:space:]]}"}"
+  [[ -z "$line" || "$line" == "#"* ]] && continue
+  case "$line" in
+    "~")   line="$HOME" ;;
+    "~/"*) line="${HOME}/${line#\~/}" ;;
+  esac
+  if [[ ! -f "$line" || ! -r "$line" ]]; then
+    ood_fail "A file cannot be opened" \
+"\`${line}\` does not exist, is not a file, or is not readable by $(whoami). Check the *Files* field in the form (one path per line) and launch again."
+  fi
+  real="$(readlink -f -- "$line")"
+  if [[ "$real" =~ $bad_chars || "$real" == *\\* ]]; then
+    ood_fail "A file name is not supported" \
+"\`${real}\` contains a character this app cannot pass on safely: a comma, colon, double quote, backslash, backtick or control character. ${case_note}"
+  fi
+  lower="${real,,}"
+  index=""
+  case "$lower" in
+    *.mcool) kind=cooler ;;
+    *.bw|*.bigwig) kind=bigwig ;;
+    *.bed|*.bed.gz|*.bed.bgz)
+      kind=bed
+      [[ -r "${real}.tbi" ]] && index="${real}.tbi"
+      if [[ -z "$index" ]] && (( $(stat -c %s "$real") > 20000000 )); then
+        ood_fail "A BED file needs an index" \
+"\`${real}\` is larger than 20 MB, so HiGlass needs to read it through a tabix index instead of loading it whole.
+
+**What to do:** sort it, compress it with bgzip and index it once, for example in *Clusters → Shell* (inside a job: \`srun -p test2 --pty bash\`):
+
+\`\`\`
+singularity exec ${HG_IMAGE} python3 -c \"import pysam; pysam.tabix_index('$(basename "$real")', preset='bed')\"
+\`\`\`
+
+run in the file's folder. It writes \`$(basename "$real").gz\` and \`.gz.tbi\`; give the \`.gz\` file in the form."
+      fi
+      ;;
+    *.cool)
+      ood_fail "A single-resolution .cool file was given" \
+"\`${real}\` holds one resolution only. HiGlass needs a multi-resolution \`.mcool\` to zoom from the whole genome down to single bins: that is what makes it fast, as it only reads the zoom level on screen.
+
+**What to do:** convert it once with \`cooler zoomify\` (this keeps the original), in a job with a few cores, writing to a folder of yours:
+
+\`\`\`
+srun -p test2 -c 4 --mem=16G -t 2:00:00 singularity exec -B /ijc -B /mnt/beegfs ${HG_IMAGE} \\
+  cooler zoomify -p 4 -o /path/to/your/folder/$(basename "${real%.*}").mcool ${real}
+\`\`\`
+
+Then give the \`.mcool\` file in the form."
+      ;;
+    *.hic)
+      ood_fail "A .hic file was given" \
+"\`${real}\` is a Juicer \`.hic\` map. HiGlass reads \`.mcool\` files; open \`.hic\` maps with the *Juicebox* app, or convert them to \`.mcool\` (for example with hic2cool) to use them here."
+      ;;
+    *)
+      ood_fail "A file type is not supported" \
+"\`${real}\` is not one of the file types this app shows: \`.mcool\` (contact maps), \`.bigWig\`/\`.bw\` (signal) and \`.bed\`/\`.bed.gz\` (intervals)."
+      ;;
+  esac
+  n=$((n + 1))
+  if (( n > 12 )); then
+    ood_fail "Too many files" "This app shows up to 12 files per session. Remove some lines from the *Files* field and launch again."
+  fi
+  name="$(basename "$real")"
+  hg_files+="${hg_files:+,}
+    {\"path\": \"${real}\", \"name\": \"${name}\", \"kind\": \"${kind}\", \"index\": \"${index}\"}"
+  HG_BINDS+="$(dirname "$real")"$'\n'
+done <<< "$files_text"
+
+if (( n == 0 )); then
+  ood_fail "No files were given" "Write the paths of the \`.mcool\`, bigWig or BED files to show in the *Files* field, one per line, and launch again."
+fi
+# The page ignores a region it cannot parse; only keep it out of the JSON
+# if it could break it.
+region_bad='[[:cntrl:]"\]'
+[[ "$region" =~ $region_bad ]] && region=""
+
+# Shared references, so tracks from them can be added (read-only).
+[[ -d /mnt/beegfs/public ]] && HG_BINDS+="/mnt/beegfs/public"$'\n'
+export HG_BINDS="$(sort -u <<< "$HG_BINDS" | sed '/^$/d')"
+
+# Server configuration: contains the session secret, so private.
+mkdir -p state
+(
+umask 077
+cat > hg_config.json << EOF
+{
+  "secret": "${password}",
+  "port": ${port},
+  "www": "$(pwd -P)/www",
+  "static": "/opt/higlass/static",
+  "state_dir": "$(pwd -P)/state",
+  "region": "${region}",
+  "files": [${hg_files}
+  ]
+}
+EOF
+)
