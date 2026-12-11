@@ -46,6 +46,21 @@ from starlette.staticfiles import StaticFiles
 import clodius.tiles.bedfile as hg_bed
 import clodius.tiles.bigwig as hg_bigwig
 import clodius.tiles.cooler as hg_cooler
+import clodius.tiles.tabix as hg_tabix
+
+# clodius 0.23: for an indexed BED, a tile whose chromosomes have no entries
+# in the index comes back as None, and bedfile.single_indexed_tile then fails
+# on it ("'NoneType' object is not subscriptable") instead of drawing an empty
+# tile. Hand it an empty result instead. Only this app's BED tiles use it.
+_single_indexed_tile = hg_tabix.single_indexed_tile
+
+
+def _single_indexed_tile_or_empty(*args, **kwargs):
+    df = _single_indexed_tile(*args, **kwargs)
+    return df if df is not None else {"raw": []}
+
+
+hg_tabix.single_indexed_tile = _single_indexed_tile_or_empty
 
 log = logging.getLogger("higlass-ood")
 

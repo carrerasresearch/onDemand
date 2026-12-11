@@ -143,6 +143,28 @@ function buildViewconf(s) {
   return vc;
 }
 
+// A saved view names this session's server by its absolute URL, as it was
+// when saved. Point those at the address this page is opened from now (the
+// portal under another host name, http/https, a different proxy path), so
+// a reopened view still finds its tiles. Servers of other sessions or sites
+// are left alone: only URLs ending in this session's /<secret>/api/v1.
+function rebaseViewconf(vc) {
+  const own = "/" + new URL(API).pathname.split("/").slice(-3).join("/");   // "/<secret>/api/v1"
+  const keys = new Set(["server", "chromInfoServer", "autocompleteServer"]);
+  const walk = (o) => {
+    if (Array.isArray(o)) { o.forEach(walk); return; }
+    if (!o || typeof o !== "object") return;
+    for (const k of Object.keys(o)) {
+      if (keys.has(k) && typeof o[k] === "string") {
+        try { if (new URL(o[k], document.baseURI).pathname.replace(/\/$/, "").endsWith(own)) o[k] = API; } catch (e) {}
+      } else walk(o[k]);
+    }
+  };
+  walk(vc);
+  vc.trackSourceServers = [API];
+  vc.exportViewUrl = `${API}/ood-viewconf/`;
+  return vc;
+}
 let saveTimer = null;
 function scheduleSave(viewconfString) {
   clearTimeout(saveTimer);
@@ -170,7 +192,7 @@ async function start() {
     location.reload();
   };
 
-  const viewconf = saved && saved.views ? saved : buildViewconf(s);
+  const viewconf = saved && saved.views ? rebaseViewconf(saved) : buildViewconf(s);
   const hgv = await hglib.viewer(document.getElementById("hg"), viewconf, { bounded: true });
   // "viewConfig" fires when tracks or views change; panning and zooming only
   // fire "location", per view.
