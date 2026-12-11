@@ -221,8 +221,11 @@ print("conda env kernels: " + (", ".join(sorted(want)) or "none"))
 EOF
 
 export SINGULARITYENV_PREPEND_PATH="/opt/conda/bin"
+# The shared references and data of /mnt/beegfs/public (references/,
+# homer/, juicer/, ...), read-only, at the same path as in a cluster shell.
+OOD_PUBLIC_BIND=""; [[ -d /mnt/beegfs/public ]] && OOD_PUBLIC_BIND="/mnt/beegfs/public:/mnt/beegfs/public:ro"
 # Mask host .condarc and bind OOD's config/run dirs
-export SINGULARITY_BINDPATH="/ijc:/ijc,${workdir}/run:/run${OOD_SLURM_BIND:+,$OOD_SLURM_BIND}${OOD_OLD_ENV_BINDS}"
+export SINGULARITY_BINDPATH="${OOD_PUBLIC_BIND:+$OOD_PUBLIC_BIND,}/ijc:/ijc,${workdir}/run:/run${OOD_SLURM_BIND:+,$OOD_SLURM_BIND}${OOD_OLD_ENV_BINDS}"
 export SINGULARITYENV_PYTHONPATH=""
 
 # Launch info
