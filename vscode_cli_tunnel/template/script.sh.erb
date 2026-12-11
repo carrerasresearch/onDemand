@@ -106,12 +106,17 @@ OOD_SLURM_BIND=""; OOD_SLURM_PATH=""
 # on PATH there (ood_slurm.sh) offers the cluster modules tested in this image.
 export -fn module ml 2>/dev/null || true
 
+# The shared references and data of /mnt/beegfs/public (references/,
+# homer/, juicer/, ...), read-only, at the same path as in a cluster shell.
+OOD_PUBLIC_BIND=""; [[ -d /mnt/beegfs/public ]] && OOD_PUBLIC_BIND="/mnt/beegfs/public:/mnt/beegfs/public:ro"
+
 # --- LAUNCH TUNNEL SERVICE (Background) ---
 # Launch the main tunnel service in the background (&).
 
 echo "Launching VS Code Tunnel service..."
 
 /usr/bin/env bash -c "singularity run \
+  ${OOD_PUBLIC_BIND:+-B $OOD_PUBLIC_BIND} \
   -B /etc/slurm:/etc/slurm     -B /var/run/munge:/var/run/munge     -B /usr/local/bin:/usr/local/bin    -B /opt:/opt     -B /ijc:/ijc \
   ${OOD_SLURM_BIND:+-B $OOD_SLURM_BIND} \
   $SINGULARITY_IMAGE" &

@@ -39,9 +39,14 @@ OOD_SLURM_BIND=""; OOD_SLURM_PATH=""
 [[ -n "$OOD_SLURM_PATH" ]] && export SINGULARITYENV_PREPEND_PATH="$OOD_SLURM_PATH"
 export -fn module ml 2>/dev/null || true
 
+# The shared references and data of /mnt/beegfs/public (references/,
+# homer/, juicer/, ...), read-only, at the same path as in a cluster shell.
+OOD_PUBLIC_BIND=""; [[ -d /mnt/beegfs/public ]] && OOD_PUBLIC_BIND="/mnt/beegfs/public:/mnt/beegfs/public:ro"
+
 # 5. Launch inside Singularity
 # We bind the BeeGFS as Read-Only (:ro) so other users can't break it
 singularity exec \
+    ${OOD_PUBLIC_BIND:+-B "$OOD_PUBLIC_BIND"} \
     -B /tmp:/tmp \
     -B "${SHARED_REF}:/genome:ro" \
     -B "${LOCAL_DATA}:/storage:ro" \

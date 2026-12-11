@@ -80,11 +80,16 @@ EOF
 echo "Serving Juicebox on $(hostname):${port}"
 echo "Data directory (read-only): ${data_dir}"
 
+# The shared references and data of /mnt/beegfs/public (references/,
+# homer/, juicer/, ...), read-only, at the same path as in a cluster shell.
+OOD_PUBLIC_BIND=""; [[ -d /mnt/beegfs/public ]] && OOD_PUBLIC_BIND="/mnt/beegfs/public:/mnt/beegfs/public:ro"
+
 # --containall: private /tmp and $HOME, clean environment. Only the data
 # directory and this session directory are visible, both read-only. The data
 # directory is bound first so that, if it contains the session directory (the
 # default, $HOME), the session bind is mounted on top of it rather than hidden.
 singularity exec --containall \
+  ${OOD_PUBLIC_BIND:+-B "$OOD_PUBLIC_BIND"} \
   -B "${data_dir}:${data_dir}:ro" \
   -B "${SESSION_DIR}:${SESSION_DIR}:ro" \
   "${JUICEBOX_IMAGE}" \

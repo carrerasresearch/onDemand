@@ -40,7 +40,10 @@ fi
 command -v singularity >/dev/null 2>&1 || die "singularity not found on $(hostname -s)"
 
 args=(exec --cleanenv)
-binds=(/ijc)
+binds=()
+# /mnt/beegfs/public (references/, homer/, ...), read-only, at the same path as outside.
+[[ -d /mnt/beegfs/public ]] && binds+=(/mnt/beegfs/public:/mnt/beegfs/public:ro)
+binds+=(/ijc)
 envs=(LC_ALL=C.UTF-8 LANG=C.UTF-8)
 inner_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
