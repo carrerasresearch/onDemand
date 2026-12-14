@@ -2,6 +2,7 @@
 cluster: minastirith
 form:
   - files
+  - files_browse
   - region
   - bc_num_hours
   - bc_email_on_started
@@ -23,6 +24,23 @@ attributes:
 
       A single-resolution `.cool` must be turned into an `.mcool` once with `cooler zoomify`;
       the session card explains how if you give one. The files are read-only for this session.
+  files_browse:
+    label: Add files by browsing (optional)
+    widget: path_selector
+    directory: "/ijc/LABS"
+    favorites:
+      - "/ijc/LABS"
+      - "/ijc/USERS"
+    show_hidden: false
+    show_files: true
+    # Only the kinds of files the app opens (.tbi indexes are found by themselves).
+    file_pattern: '\.([mM][cC][oO][oO][lL]|[bB][wW]|[bB][iI][gG][wW][iI][gG]|[bB][eE][dD]|[bB][eE][dD]\.[gG][zZ]|[bB][eE][dD]\.[bB][gG][zZ])$'
+    popup_title: "Add files to HiGlass"
+    help: |
+      **Select Path** opens a file browser; the files you pick are added to *Files* above.
+      Ctrl- or Shift-click picks several files of a folder at once. The browser shows the
+      folders the portal has (`/ijc/LABS`, `/ijc/USERS`); for files elsewhere, such as
+      `/mnt/beegfs`, type the path in *Files*.
   region:
     label: Start at (optional)
     widget: text_field
