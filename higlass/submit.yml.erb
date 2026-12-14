@@ -1,0 +1,15 @@
+---
+batch_connect:
+  template: "basic"
+
+# The browser draws the maps; the job only reads the tiles in view from the
+# files, so it needs little CPU. Memory covers the tile cache (256 MB) and the
+# open files' indexes.
+script:
+  copy_environment: no
+  native:
+    - "--job-name=ood_higlass"
+    - "--cpus-per-task=2"
+    - "--mem=4G"
+    - "--time=<%= bc_num_hours %>:00:00"
+    - "--partition=test2"

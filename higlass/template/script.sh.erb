@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+#
+# HiGlass for OnDemand.
+#
+# Runs server.py (this session directory) inside the image built from
+# ../higlass_web.def. The server hands the HiGlass page and JS to the browser
+# and answers its tile requests by reading the user's .mcool / bigWig / BED
+# files in place, only the tiles in view. All of it is under /<password>/;
+# OOD reaches it at /rnode/<host>/<port>/..., which strips that prefix.
+# $port, $password, $HG_IMAGE, $HG_BINDS and hg_config.json come from
+# before.sh.erb.
+
+echo "TIMING - Starting HiGlass at: $(date)"
+
+module purge
+module load singularity || module load apptainer
+
+[[ -f "${OOD_CHECKS:-}" ]] && source "$OOD_CHECKS" && ood_check_image "$HG_IMAGE"
+SESSION_DIR="$(readlink -f "$PWD")"
+
+# --containall: private /tmp and $HOME, clean environment. Visible inside:
+# the folders of the files from the form and /mnt/beegfs/public, read-only,
+# then this session directory (the server saves the view in state/). The
+# session directory is bound last so that it is mounted on top if it lies
+# inside one of the data folders.
+binds=()
+while IFS= read -r d; do
+  [[ -n "$d" ]] && binds+=(-B "${d}:${d}:ro")
+done <<< "$HG_BINDS"
+binds+=(-B "${SESSION_DIR}:${SESSION_DIR}")
+
+echo "Serving HiGlass on $(hostname):${port}"
+echo "Folders shared read-only:"; sed 's/^/  /' <<< "$HG_BINDS"
+
+singularity exec --containall "${binds[@]}" "$HG_IMAGE" \
+  python3 "${SESSION_DIR}/server.py" "${SESSION_DIR}/hg_config.json"
+
+echo "HiGlass server has exited at: $(date)"

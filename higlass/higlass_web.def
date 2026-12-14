@@ -1,0 +1,77 @@
+# HiGlass viewer + a small tile server, for the OnDemand "HiGlass" app.
+#
+# Build (in a durable directory, not /tmp: %post sees the host's /tmp):
+#   apptainer build --fakeroot --ignore-fakeroot-command higlass_web_v1.sif higlass_web.def
+#   (--ignore-fakeroot-command: the host's libfakeroot needs a newer glibc than
+#   Debian bookworm's; the root-mapped user namespace is enough for this recipe)
+#   (from systemd/code-tunnel shells: aa-exec -p apptainer -- apptainer build ...)
+# Deploy: copy higlass_web_v1.sif to /ijc/PUBLIC/DATA/images/ under a new name
+#         and point template/script.sh.erb at it. Never overwrite a running image.
+#
+# What is inside:
+#   /opt/higlass/static/hglib.js   HiGlass 2.3.5 with React 17 and PixiJS 6
+#                                  bundled into one file: the browser loads
+#                                  nothing from CDNs or higlass.io.
+#   python3 + clodius, cooler, starlette, uvicorn
+#                                  clodius is the HiGlass team's tile library
+#                                  (the same code higlass-server and
+#                                  higlass-python use). It reads .mcool zoom
+#                                  levels in place, one 256x256 tile at a time.
+# The server itself (server.py) and the page (www/index.html) ship with the
+# OOD app in template/, so they can change without rebuilding the image.
+
+# ---------------------------------------------------------------------------
+# Stage 1: bundle the HiGlass JS library and its peer dependencies
+# ---------------------------------------------------------------------------
+Bootstrap: docker
+From: node:24-bookworm-slim
+Stage: build
+
+%post
+    set -eu
+    mkdir -p /build/hglib && cd /build/hglib
+    npm init -y >/dev/null
+    npm install --no-audit --no-fund --save-exact \
+        higlass@2.3.5 react@17.0.2 react-dom@17.0.2 pixi.js@6.5.10 esbuild@0.25.12
+    cat > entry.js << 'EOF'
+import * as hglib from "higlass";
+window.hglib = hglib;
+EOF
+    npx esbuild entry.js --bundle --minify --format=iife --target=es2020 \
+        --define:process.env.NODE_ENV='"production"' --define:global=window \
+        --legal-comments=external --outfile=dist/hglib.js
+    test -s dist/hglib.js
+    cp node_modules/higlass/LICENSE dist/HIGLASS-LICENSE.txt
+
+# ---------------------------------------------------------------------------
+# Stage 2: runtime = Python tile server + the bundle
+# ---------------------------------------------------------------------------
+Bootstrap: docker
+From: python:3.12-slim-bookworm
+Stage: final
+
+%files from build
+    /build/hglib/dist /opt/higlass/static
+
+%post
+    set -eu
+    export PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+    pip install \
+        clodius==0.23.0 cooler==0.12.1 \
+        starlette==1.10.0 uvicorn==0.56.0
+    python3 -c "import clodius.tiles.cooler, clodius.tiles.bigwig, clodius.tiles.bedfile, starlette, uvicorn"
+    pip freeze > /opt/higlass/pip-freeze.txt
+    chmod -R a+rX /opt/higlass
+
+%environment
+    export PYTHONDONTWRITEBYTECODE=1
+    export PYTHONUNBUFFERED=1
+
+%labels
+    Description HiGlass 2.3.5 viewer + clodius 0.23.0 tile server (in-place .mcool/.bigWig/.bed)
+    HiGlassVersion 2.3.5
+    ClodiusVersion 0.23.0
+
+%help
+    HiGlass web viewer (/opt/higlass/static) and the Python libraries for the
+    OnDemand "HiGlass" app's tile server; see higlass/template/server.py.

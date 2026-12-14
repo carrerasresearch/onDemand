@@ -10,3 +10,6 @@ projects/
 shell/
 system-status/
 
+__pycache__/
+*.pyc
+.claude/
