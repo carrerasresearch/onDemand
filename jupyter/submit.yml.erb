@@ -15,6 +15,9 @@ script:
   copy_environment: no
   native:
     - "--job-name=ood_jupyter"
+    # The image chosen in the form, for Slurm accounting (sacct -o comment):
+    # the release bot replaces images nobody has started for a while.
+    - "--comment=ood_image=<%= jupyter_image.to_s.gsub(/["\\\n]/, '') %>"
     - "--cpus-per-task=<%= num_cores %>"
     - "--mem=<%= memory %>G"
     - "--time=<%= bc_num_hours %>:00:00"
