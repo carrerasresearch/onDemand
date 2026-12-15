@@ -6,7 +6,7 @@ It goes as far as opening a pull request; a maintainer merges it.
 | App | Watches | Each new release becomes |
 |---|---|---|
 | RStudio (`rstudio_bioconductor_321`) | `bioconductor/tidyverse` `X.Y-R-a.b.c` tags (April/October) | `bioconductor_X.Y.sif` (latest stable RStudio Server), a new entry in the version select |
-| Jupyter Lab (`jupyter`) | JupyterLab and PyTorch minor releases on PyPI (PyTorch only once its torchvision exists) | `jupyter-cellranger_YYYY.MM.sif`, a new entry in the image select. The scverse stack (scanpy, LIANA+, ...) is not pinned: each build gets the latest, and the label names scanpy's and LIANA+'s versions |
+| Jupyter Lab (`jupyter`) | About twice a year: only once the newest image is 180+ days old (or a newer Cell Ranger is in the images folder), then the newest patch of the newest JupyterLab minor released 30+ days ago and the newest torchvision 14+ days old, with the PyTorch it was released for | `jupyter-cellranger_YYYY.MM.sif`, a new entry in the image select, which also **replaces unused images** (below). The scverse stack (scanpy, LIANA+, ...) is not pinned: each build gets the latest, and the label names scanpy's and LIANA+'s versions |
 | VS Code Tunnel (`vscode_cli_tunnel`) | VS Code stable releases, about quarterly: only once the offered version is 90+ days old, then the newest minor whose last patch is 14+ days old | `vscode-tunnel_<version>.sif`, a new entry in the version select |
 
 For each new release it:
@@ -27,7 +27,7 @@ For each new release it:
    | App | Checks |
    |---|---|
    | RStudio | sign-in, the IDE page, and an R session started with the right library |
-   | Jupyter | login, the API, the Lab page, a Python kernel reaching idle, that PyTorch imports, (`probes/scverse.py`) scanpy, decoupler and a LIANA+ ranking on synthetic data, and (`probes/usersite.py`) that a stale package in the user's pip folder does not override the image's |
+   | Jupyter | login, the API, the Lab page, a Python kernel reaching idle, that PyTorch imports and torchvision's compiled ops run with it, (`probes/scverse.py`) scanpy, decoupler and a LIANA+ ranking on synthetic data, and (`probes/usersite.py`) that a stale package in the user's pip folder does not override the image's |
    | VS Code | the CLI version, the tunnel CLI, and the Slurm client in the image (the tunnel itself needs an interactive Microsoft login) |
 4. if the test passes, opens a PR to `master` and emails the maintainer.
    Only that merge reaches production; it publishes in place, without a
@@ -43,6 +43,29 @@ The POC cluster has no GPU partition, so GPU paths are not tested there.
   `systemctl --user start ood-release-bot.service`. After a failure, the
   branch and the uploaded image stay in place. Delete them before retrying
   the same version.
+
+## Replacing unused Jupyter images
+
+Each Jupyter session records the image chosen in the form in its Slurm job
+comment (`submit.yml.erb`; `sacct -o comment` shows it as
+`ood_image=<label>`). The release that adds a new Jupyter image also
+replaces the images that:
+
+- nobody started in the last 90 days (`Jupyter.UNUSED_DAYS`), counting a
+  saved short value (`cuda13`, `2026.11`) as the image it opens today;
+- have the same Python as the new image, so users' pip packages carry over;
+- are not the form default (the fallback for any unknown value).
+
+A replaced image leaves the select. Its label, its short names and its
+image-file version become aliases of the new image in `script.sh.erb`, so
+saved sessions open the new image; the bot checks this on ood-poc.
+`publish.py` turns its version into an Lmod alias, so
+`module load ood/jupyter/<old version>` loads the new image. The image file
+stays in `/ijc/PUBLIC/DATA/images`, so running sessions are unaffected; delete
+it by hand later if you like. The PR lists the sessions per image in the
+period.
+
+Nothing is replaced until the job comments cover the whole 90 days.
 
 ## Modules and cluster modules
 

@@ -438,30 +438,178 @@ class Jupyter:
             newest[kind] = (v, n)
         return newest
 
+    # A new image is a new entry in the users' Image select and about 7 GB, so
+    # make one about twice a year, from releases that have settled: once the
+    # newest image is MAX_AGE_DAYS old, take the newest patch of the newest
+    # JupyterLab minor that came out MINOR_SETTLED_DAYS ago (JupyterLab keeps
+    # patching its current minor, so "last patch is old" would fall back to an
+    # older minor), and the newest torchvision (with its torch) that is
+    # SETTLED_DAYS old. A newer Cell Ranger, which a maintainer puts in IMAGES
+    # on purpose, does not wait.
+    MINOR_SETTLED_DAYS = 30
+    SETTLED_DAYS = 14
+    MAX_AGE_DAYS = 180
+    # The release that adds an image also replaces images nobody started in
+    # the last UNUSED_DAYS (from the image each session records in its Slurm
+    # job comment, submit.yml.erb), when an image with the same Python takes
+    # their place: their sessions and modules then open the new image.
+    UNUSED_DAYS = 90
+    JOB_NAME = "ood_jupyter"
+    COMMENT = "ood_image="
+
     def detect(self):
-        jl = http_json("https://pypi.org/pypi/jupyterlab/json")["info"]["version"]
-        torch, tv = self.torch_pair()
+        today = dt.date.today()
+        jl = self.settled_jupyterlab(today)
+        torch, tv = self.torch_pair(today)
         cr = self.cellranger_files()
         cr_v, arc_v = cr["cellranger"][0], cr["arc"][0]
         mm = lambda v: tuple(map(int, v.split(".")[:2]))
         want = (mm(jl), mm(torch), mm(cr_v))
         have = self.offered()
+        newest = self.newest_image_month()
+        age = (today - newest).days if newest else None
         log(f"[{self.app}] offers (jupyterlab, torch, cellranger) "
-            f"{[tuple('.'.join(map(str, x)) for x in h) for h in have]}; latest jupyterlab {jl}, torch {torch} "
-            f"(torchvision {tv}), Cell Ranger {cr_v}, ARC {arc_v} (from {IMAGES})")
+            f"{[tuple('.'.join(map(str, x)) for x in h) for h in have]}, newest image from {newest:%Y-%m} "
+            f"({age} days); settled: jupyterlab {jl}, torch {torch} "
+            f"(torchvision {tv}); Cell Ranger {cr_v}, ARC {arc_v} (from {IMAGES})" if newest else
+            f"[{self.app}] offers {have}; settled: jupyterlab {jl}, torch {torch} (torchvision {tv}); Cell Ranger {cr_v}")
         if any(all(h[i] >= want[i] for i in range(3)) for h in have):
             return []
-        short = dt.date.today().strftime("%Y.%m")     # names the image file
+        new_cellranger = all(h[2] < want[2] for h in have)
+        if age is not None and age < self.MAX_AGE_DAYS and not new_cellranger:
+            log(f"[{self.app}] newer releases exist; next image once the newest is {self.MAX_AGE_DAYS} days old")
+            return []
+        short = today.strftime("%Y.%m")     # names the image file
         script = (REPO / self.app / "template/script.sh.erb").read_text()
         while f"jupyter-cellranger_{short}.sif" in script:
             short += ".1"
         # The CUDA version PyTorch was built for is filled in after the build.
         label = (f"Python 3.12, JupyterLab {'.'.join(map(str, want[0]))}, "
                  f"PyTorch {'.'.join(map(str, want[1]))} (CUDA ?), Cell Ranger {'.'.join(map(str, want[2]))}")
-        return [Release(short, label, f"jupyter-cellranger_{short}.sif", "jupyter-cellranger.def",
-                        {"JUPYTERLAB_VERSION": jl, "TORCH_VERSION": torch, "TORCHVISION_VERSION": tv,
-                         "CELLRANGER_VERSION": cr_v, "CELLRANGER_ARC_VERSION": arc_v},
-                        f"image {short}: JupyterLab {jl}, PyTorch {torch}, Cell Ranger {cr_v} (ARC {arc_v}), Python 3.12")]
+        rel = Release(short, label, f"jupyter-cellranger_{short}.sif", "jupyter-cellranger.def",
+                      {"JUPYTERLAB_VERSION": jl, "TORCH_VERSION": torch, "TORCHVISION_VERSION": tv,
+                       "CELLRANGER_VERSION": cr_v, "CELLRANGER_ARC_VERSION": arc_v},
+                      f"image {short}: JupyterLab {jl}, PyTorch {torch}, Cell Ranger {cr_v} (ARC {arc_v}), Python 3.12")
+        rel.retire, rel.notes = self.unused_images("3.12", today)
+        return [rel]
+
+    # ---- release timing
+    @staticmethod
+    def pypi_dates(package):
+        """{version: date of its first upload} for a package's stable releases on PyPI."""
+        rels = http_json(f"https://pypi.org/pypi/{package}/json")["releases"]
+        return {v: dt.date.fromisoformat(min(f["upload_time"] for f in files)[:10])
+                for v, files in rels.items() if files and re.fullmatch(r"\d+(\.\d+)+", v)
+                and not all(f.get("yanked") for f in files)}
+
+    def settled_jupyterlab(self, today):
+        """Newest patch of the newest JupyterLab minor whose x.y.0 is MINOR_SETTLED_DAYS old."""
+        dates = self.pypi_dates("jupyterlab")
+        num = lambda v: tuple(int(x) for x in v.split("."))
+        minors = {}
+        for v in dates:
+            minors.setdefault(num(v)[:2], []).append(v)
+        settled = [max(vs, key=num) for vs in minors.values()
+                   if (today - min(dates[v] for v in vs)).days >= self.MINOR_SETTLED_DAYS]
+        return max(settled, key=num)
+
+    def newest_image_month(self):
+        """First day of the month of the newest dated image offered (jupyter-cellranger_YYYY.MM*.sif)."""
+        script = (REPO / self.app / "template/script.sh.erb").read_text()
+        months = [dt.date(int(y), int(m), 1) for y, m in re.findall(r"jupyter-cellranger_(\d{4})\.(\d{2})[.\d]*\.sif", script)]
+        return max(months, default=None)
+
+    def torch_pair(self, today):
+        """Newest settled torchvision and the PyTorch it was released for.
+
+        torchvision follows torch by days or weeks, so a brand-new torch is
+        used only once its torchvision exists. torchvision used to require
+        its torch exactly ("torch==2.14.0"); since 0.29.1 it gives only a
+        lower bound ("torch>=2.14.0"), and 0.29.2 came out with torch 2.15.0.
+        So with a lower bound, take the newest torch minor (at or above it)
+        whose first release came out no later than the torchvision release.
+        The Jupyter test checks the pair (torchvision's compiled nms on CPU).
+        """
+        num = lambda v: [int(x) for x in v.split(".")]
+        tv_dates = self.pypi_dates("torchvision")
+        tv = max((v for v, d in tv_dates.items() if (today - d).days >= self.SETTLED_DAYS), key=num)
+        req = http_json(f"https://pypi.org/pypi/torchvision/{tv}/json")["info"]["requires_dist"] or []
+        m = next((re.search(r"torch\s*(==|>=)\s*(\d+)\.(\d+)", r) for r in req if r.startswith("torch")), None)
+        if not m:
+            raise RuntimeError(f"torchvision {tv} has no torch requirement: {req}")
+        low = [int(m.group(2)), int(m.group(3))]
+        torch_dates = self.pypi_dates("torch")
+        if m.group(1) == "==":
+            minor = low
+        else:
+            started = {}   # minor -> date of its first release
+            for v, d in torch_dates.items():
+                k = tuple(num(v)[:2])
+                started[k] = min(d, started.get(k, d))
+            minor = list(max(k for k, d in started.items() if list(k) >= low and d <= tv_dates[tv]))
+        same_minor = sorted((v for v in torch_dates if num(v)[:2] == minor), key=num)
+        if not same_minor:
+            raise RuntimeError(f"no torch {minor[0]}.{minor[1]}.x release for torchvision {tv}")
+        return same_minor[-1], tv
+
+    # ---- replacing unused images
+    def image_table(self):
+        """[(label, image)] in table order, {alias: label} and the default label (script.sh.erb)."""
+        text = (REPO / self.app / "template/script.sh.erb").read_text()
+        rows = re.findall(r'^    "([^"]+)" => "([^"]+)",$', text, re.M)
+        am = re.search(r"^  aliases = \{(.*)\}$", text, re.M)
+        aliases = dict(re.findall(r'"([^"]+)" => "([^"]+)"', am.group(1))) if am else {}
+        default = re.search(r'^  default = "([^"]+)"$', text, re.M).group(1)
+        return rows, aliases, default
+
+    def usage(self, since):
+        """[(date, user, label)] of the app's sessions since a date that recorded their
+        image, the value resolved to the images table like script.sh.erb does."""
+        rows, aliases, default = self.image_table()
+        labels = {l for l, _ in rows}
+        out = cluster(f"sacct -a -X -n -P --name={self.JOB_NAME} -S {since:%Y-%m-%d} -E now -o start,user,comment")
+        sessions = []
+        for line in out.splitlines():
+            start, user, comment = (line.split("|", 2) + ["", ""])[:3]
+            if not comment.startswith(self.COMMENT) or not re.match(r"\d{4}-\d\d-\d\d", start):
+                continue
+            value = comment[len(self.COMMENT):]
+            key = aliases.get(value, value)
+            sessions.append((dt.date.fromisoformat(start[:10]), user, key if key in labels else default))
+        return sessions
+
+    def unused_images(self, python, today):
+        """Images to replace with the new one, and lines on usage for the PR.
+
+        Replaced: no session in UNUSED_DAYS, same Python as the new image (so
+        users' pip packages carry over), and not the form default (the
+        fallback for any unknown value). Only once the job comments cover the
+        whole period."""
+        since = today - dt.timedelta(days=self.UNUSED_DAYS)
+        rows, _, default = self.image_table()
+        try:
+            sessions = self.usage(today - dt.timedelta(days=2 * self.UNUSED_DAYS))
+        except Exception as e:
+            log(f"[{self.app}] session usage not available: {e}")
+            return [], [f"No image is replaced: the sessions' usage could not be read from Slurm ({str(e)[:200]})."]
+        first = min((d for d, _, _ in sessions), default=None)
+        recent = [(d, u, l) for d, u, l in sessions if d >= since]
+        notes = [f"Sessions per image in the last {self.UNUSED_DAYS} days (from the image each session records "
+                 f"in its Slurm job comment):"]
+        for label, _ in rows:
+            mine = [(d, u) for d, u, l in recent if l == label]
+            notes.append(f"- {label}: " + (f"{len(mine)} sessions, {len({u for _, u in mine})} users, "
+                                           f"last {max(d for d, _ in mine)}" if mine else "none"))
+        if first is None or first > since:
+            log(f"[{self.app}] sessions record their image only since {first}; no image is replaced yet")
+            return [], notes + [f"No image is replaced yet: sessions record their image only since "
+                                f"{first or 'today'}, less than {self.UNUSED_DAYS} days ago."]
+        py = lambda l: (re.match(r"Python (\d+\.\d+)", l) or [None, None])[1]
+        used = {l for _, _, l in recent}
+        retire = [(label, image) for label, image in rows
+                  if label not in used and label != default and py(label) == python]
+        log(f"[{self.app}] unused for {self.UNUSED_DAYS} days, replaced by the new image: {[l for l, _ in retire]}")
+        return retire, notes
 
     @staticmethod
     def label_after_build(rel, versions):
@@ -471,27 +619,6 @@ class Jupyter:
             mm = lambda v: ".".join(v.split(".")[:2])
             rel.label += f", scanpy {mm(versions['scanpy'])}, LIANA+ {mm(versions['liana'])}"
             rel.summary += f", scanpy {versions['scanpy']}, LIANA+ {versions['liana']}"
-
-    @staticmethod
-    def torch_pair():
-        """Newest PyTorch that has a matching torchvision release.
-
-        torchvision follows torch by days or weeks, so a brand-new torch is
-        used only once its torchvision exists (read from torchvision's own
-        torch requirement, e.g. "torch==2.14.0" or "torch>=2.14.0").
-        """
-        num = lambda v: [int(x) for x in v.split(".")]
-        stable = lambda rels: sorted((v for v in rels if re.fullmatch(r"\d+(\.\d+)+", v)), key=num)
-        tv = stable(http_json("https://pypi.org/pypi/torchvision/json")["releases"])[-1]
-        req = http_json(f"https://pypi.org/pypi/torchvision/{tv}/json")["info"]["requires_dist"] or []
-        m = next((re.search(r"torch\s*(==|>=)\s*(\d+)\.(\d+)", r) for r in req if r.startswith("torch")), None)
-        if not m:
-            raise RuntimeError(f"torchvision {tv} has no torch requirement: {req}")
-        torch_releases = stable(http_json("https://pypi.org/pypi/torch/json")["releases"])
-        same_minor = [v for v in torch_releases if num(v)[:2] == [int(m.group(2)), int(m.group(3))]]
-        if not same_minor:
-            raise RuntimeError(f"no torch {m.group(2)}.{m.group(3)}.x release for torchvision {tv}")
-        return same_minor[-1], tv
 
     def build_context(self, rel):
         """Put cellranger.tar.gz and cellranger-arc.tar.gz in the build directory.
@@ -546,6 +673,42 @@ class Jupyter:
         f = d / "template/script.sh.erb"
         f.write_text(insert_after(f.read_text(), r"  images = \{\n", f'    "{rel.key}" => "{IMAGES}/{rel.image}",\n',
                                   "images table in script.sh.erb"))
+        for label, image in getattr(rel, "retire", []):
+            self.replace(label, image, rel.key)
+
+    def replace(self, label, image, new):
+        """Take an image out of the select; its label, its short names and its module
+        version (the image file's version) now open the image `new`."""
+        f = REPO / self.app / "form.yml"
+        text, n = re.subn(rf'^ +- \["{re.escape(label)}", "{re.escape(label)}"\]\n', "", f.read_text(), flags=re.M)
+        if n != 1:
+            raise RuntimeError(f"form.yml: no option {label!r}")
+        f.write_text(text)
+        f = REPO / self.app / "template/script.sh.erb"
+        text, n = re.subn(rf'^    "{re.escape(label)}" => "[^"]+",\n', "", f.read_text(), flags=re.M)
+        if n != 1:
+            raise RuntimeError(f"script.sh.erb: no image row {label!r}")
+        m = re.search(r"^  aliases = \{(.*)\}$", text, re.M)
+        pairs = re.findall(r'"([^"]+)" => "([^"]+)"', m.group(1))
+        pairs = [(a, new if t == label else t) for a, t in pairs]
+        v = re.search(r"_(\d+(?:\.\d+)+)\.sif$", image)
+        for alias in [label] + ([v.group(1)] if v else []):
+            if alias not in dict(pairs):
+                pairs.append((alias, new))
+        line = "  aliases = { " + ", ".join(f'"{a}" => "{t}"' for a, t in pairs) + " }"
+        f.write_text(text[:m.start()] + line + text[m.end():])
+
+    def check_replaced(self, rel):
+        """The replaced images' labels and short names render to the new image (as ood-poc serves it)."""
+        template = poc_file(self.app, "template/script.sh.erb")
+        _, aliases, _ = self.image_table()
+        wrong = []
+        for value in sorted(a for a, t in aliases.items() if t == rel.key):
+            script = render_erb(REPO / self.app, template, {"jupyter_image": value, "use_gpu": "No (CPU node)"})
+            if f'export JUPYTERLAB_IMAGE="{IMAGES}/{rel.image}"' not in script:
+                wrong.append(value)
+        if wrong:
+            raise RuntimeError(f"on ood-poc these saved values do not open {rel.image}: {wrong}")
 
     def poc_test(self, key):
         gpu = TARGET["gpu"]
@@ -571,6 +734,8 @@ EOL
 module load singularity >/dev/null 2>&1
 # Same environment as the app: --cleanenv and the conda env activated.
 singularity exec --cleanenv "%s" bash --norc -c 'source /opt/conda/etc/profile.d/conda.sh && conda activate jlab-env && python -c "import zmq, jupyterlab, numpy, torch; print(\"imports: torch\", torch.__version__, \"cuda\", torch.version.cuda, \"jupyterlab\", jupyterlab.__version__)"'
+# torchvision's compiled ops must match torch (the bot pairs them by release date).
+singularity exec --cleanenv "%s" bash --norc -c 'source /opt/conda/etc/profile.d/conda.sh && conda activate jlab-env && python -c "import torch, torchvision; b = torch.tensor([[0., 0, 10, 10], [1, 1, 11, 11]]); print(\"torchvision: ok\", torchvision.__version__, \"nms\", torchvision.ops.nms(b, torch.tensor([0.9, 0.8]), 0.5).tolist())"' 2>&1 | tail -1 | sed '/^torchvision: ok/!s/^/torchvision: FAILED /'
 if [ -n "$TEST_GPU" ]; then
 singularity exec --nv --cleanenv "%s" bash --norc -c 'source /opt/conda/etc/profile.d/conda.sh && conda activate jlab-env && python -c "import zmq, torch, torchvision; ok = torch.cuda.is_available(); print(\"gpu:\", ok, torch.cuda.get_device_name(0) if ok else \"\"); x = torch.rand(2000, 2000, device=\"cuda\"); print(\"gpu_matmul:\", bool((x @ x).sum() > 0)); b = torch.tensor([[0., 0, 10, 10], [1, 1, 11, 11]], device=\"cuda\"); print(\"gpu_nms:\", torchvision.ops.nms(b, torch.tensor([0.9, 0.8], device=\"cuda\"), 0.5).tolist())"' 2>&1 | tail -4
 fi
@@ -583,7 +748,7 @@ bash ./script.sh > jupyter.log 2>&1 &
 pid=$!
 python3 ./probe.py "$port" "$host" "$password"
 pkill -u "$USER" -f "port=${port}"; kill $pid 2>/dev/null; wait
-""" % ((m.group(1),) * 5)
+""" % ((m.group(1),) * 6)
         if gpu:
             sbatch = sbatch.replace("cd \"$SLURM_SUBMIT_DIR\"\n", "cd \"$SLURM_SUBMIT_DIR\"\nexport TEST_GPU=1\n", 1)
         job, out = poc_job(f"jupyter_{slug(key)}", {"script.sh": script, "probe.py": HERE / "probes/jupyter.py",
@@ -597,6 +762,7 @@ pkill -u "$USER" -f "port=${port}"; kill $pid 2>/dev/null; wait
         # Images labelled with LIANA+ must pass the scverse check; others skip it.
         ok = ok and (re.search(r"^scverse: ok", out, re.M) if "LIANA+" in key else "scverse: FAILED" not in out)
         ok = ok and re.search(r"^usersite: (ok|not protected)", out, re.M)
+        ok = ok and not re.search(r"^torchvision: FAILED (?!ModuleNotFoundError)", out, re.M)
         if gpu:
             ok = ok and re.search(r"^gpu: True", out, re.M) and "gpu_matmul: True" in out and "gpu_nms: [0]" in out
         return bool(ok), job, out
@@ -851,7 +1017,7 @@ def collect_reports(to=None):
 
 # --------------------------------------------------------------------------- flow
 def summary_of(out):
-    keep = r"^(node=|gpu:|gpu_matmul:|gpu_nms:|listening|sign_in|do_sign_in|ide:|rsession:|imports:|cellranger:|login|api_status|lab:|kernel|image=|code:|tunnel:|slurm:|scverse:|usersite:|ood-slurm:)"
+    keep = r"^(node=|gpu:|gpu_matmul:|gpu_nms:|listening|sign_in|do_sign_in|ide:|rsession:|imports:|cellranger:|login|api_status|lab:|kernel|image=|code:|tunnel:|slurm:|scverse:|usersite:|torchvision:|ood-slurm:)"
     return "\n".join(l[:160] for l in out.splitlines() if re.match(keep, l))
 
 
@@ -879,9 +1045,13 @@ def release(plugin, rel, onto=None):
     if not onto:
         run(["git", "checkout", "-q", "-b", branch], cwd=REPO)
     plugin.patch(rel)
+    retired = getattr(rel, "retire", [])
+    replaced = "".join(f"\n- {label} ({image})" for label, image in retired)
     run(["git", "-c", "user.name=ood release bot", "commit", "-qam",
          f"{plugin.title}: add {rel.summary}\n\nImage {IMAGES}/{rel.image} (sha256 {sha}), built by "
-         f".github/release-bot from {plugin.app}/{rel.deffile} and tested on ood-poc."], cwd=REPO)
+         f".github/release-bot from {plugin.app}/{rel.deffile} and tested on ood-poc."
+         + (f"\n\nReplaces images unused for {plugin.UNUSED_DAYS} days; their saved sessions and modules "
+            f"open the new image:{replaced}" if retired else "")], cwd=REPO)
     run(["git", "push", "-q", "origin", f"HEAD:refs/heads/{branch}"], cwd=REPO)
 
     publish_to_poc(branch)
@@ -890,6 +1060,8 @@ def release(plugin, rel, onto=None):
     if not ok:
         raise RuntimeError(f"ood-poc test of {rel.summary} failed (POC job {job}).\nBranch {branch} and image "
                            f"{IMAGES}/{rel.image} were left in place.\n\n{out}")
+    if retired:
+        plugin.check_replaced(rel)
     if onto:
         log(f"[{plugin.app}] added {rel.summary} onto {onto}; ood-poc test passed (job {job})\n"
             f"{image_versions}\n{summary_of(out)}")
@@ -897,7 +1069,13 @@ def release(plugin, rel, onto=None):
     body = (f"Automated by `.github/release-bot/release_bot.py`.\n\n"
             f"- Image: `{IMAGES}/{rel.image}` (sha256 `{sha}`), built from `{plugin.app}/{rel.deffile}` "
             f"with {', '.join(f'`{k}={v}`' for k, v in rel.build_args.items())}\n"
-            f"- Adds **{rel.label}** to *{plugin.title}*; the form default is unchanged.\n\n"
+            f"- Adds **{rel.label}** to *{plugin.title}*; the form default is unchanged.\n"
+            + (f"- **Replaces** these images, which nobody started in the last {plugin.UNUSED_DAYS} days. "
+               f"They leave the select; sessions saved with them, their short names and their "
+               f"`module load ood/{plugin.app}/<version>` now open the new image (checked on ood-poc). "
+               f"Their image files stay on disk, so running sessions are unaffected:{replaced}\n"
+               if retired else "")
+            + "".join(f"\n{n}" for n in getattr(rel, "notes", [])) + "\n\n"
             f"Image versions:\n```\n{image_versions}\n```\n"
             f"Tested on **ood-poc**: branch published to the POC portal, job script rendered from the files "
             f"the POC serves and run on `{cfg['POC_PARTITION']}` (job {job}):\n```\n{summary_of(out)}\n```\n"

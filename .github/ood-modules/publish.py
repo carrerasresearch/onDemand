@@ -22,7 +22,9 @@ through SSH_HOST). Folders: group hpc_admin, group-writable.
 
 Files it does not generate (lib/glibc2.17/libmunge.so.2, host-modules/) are
 left alone; modulefiles and command wrappers for images no longer offered are
-removed. Each file is replaced in one step, so running jobs see either the old
+removed. An image the release bot replaced keeps its version name: its alias in
+the app's table (e.g. "2026.11.2" => the new image) becomes an Lmod alias, so
+`module load ood/jupyter/2026.11.2` loads the image that replaced it. Each file is replaced in one step, so running jobs see either the old
 or the new one. The login node's Lmod reads a cache rebuilt hourly by cron
 (/etc/cron.d/lmod-system-cache), so a new version can take up to an hour to
 appear there; the compute nodes have no cache and see it at once.
@@ -195,7 +197,14 @@ def build(repo, dest, modulepath, out):
                                                                  workdir, v, i == 0)
             catalog.append(f"ood/{mod}/{v}\t{mod}\t{image}\t{label}")
         first = version_of(*rows[0][:2], aliases)
-        files[f"modules/ood/{mod}/.modulerc.lua"] = f'module_version("ood/{mod}/{first}", "default")\n'
+        modulerc = f'module_version("ood/{mod}/{first}", "default")\n'
+        # Images replaced by a newer one (the release bot's unused images): their
+        # version stays loadable and loads the image that took their place.
+        versions = {label: version_of(label, image, aliases) for label, image, _ in rows}
+        for alias, label in aliases.items():
+            if re.fullmatch(r"\d{4}\.\d{2}(\.\d+)*", alias) and alias not in seen and label in versions:
+                modulerc += f'module_version("ood/{mod}/{versions[label]}", "{alias}")\n'
+        files[f"modules/ood/{mod}/.modulerc.lua"] = modulerc
         for c in cmds:
             files[f"root/bin/{mod}/{c}"] = shim(c)
     files["modules/ood/conda.lua"] = CONDA_MODULE.format(root=lua(dest))
