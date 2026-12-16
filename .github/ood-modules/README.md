@@ -46,7 +46,8 @@ ood-run -c 16 --mem 32G -- Rscript -e 'ood_reinstall_packages(ask = FALSE)'
 In the terminals of the Jupyter, RStudio, VS Code and IGV apps, `sbatch`,
 `srun`, `squeue`, ... are the cluster's own commands. Jobs you submit there
 start like jobs submitted from a cluster shell, without the app's container,
-and `module load` works in their scripts. `ood-run` and `ood-shell` also work
+and `module load` works in their scripts, on any node (also on the CentOS
+nodes of `hpc`, `fast` and `highMem`, which have their own module setup). `ood-run` and `ood-shell` also work
 there, using the session's own image. `ood-host` runs a command, or opens a
 shell, on the session's node outside the container, within the session's job.
 

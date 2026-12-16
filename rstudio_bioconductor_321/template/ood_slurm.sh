@@ -16,7 +16,9 @@
 # hard-coded) with the node's login environment. So jobs submitted from an
 # app terminal start like jobs submitted from a cluster shell: they do not
 # inherit the container's PATH, LD_LIBRARY_PATH or the session job's SLURM_*
-# variables, and `module` works in their scripts. `ood-host` runs a command
+# variables, and `module` works in their scripts, also on nodes with another OS
+# than this one (ROOT/lib/ood-job-env.sh, from .github/ood-modules, gives the
+# job that node's login environment). `ood-host` runs a command
 # (or a shell) on this node outside the container, within the session's own
 # allocation. Nothing here may stop an app from starting: on any problem it
 # prints a warning and leaves OOD_SLURM_BIND/OOD_SLURM_PATH empty.
@@ -142,14 +144,34 @@ ood_slurm_setup() {
   while IFS= read -r -d '' e; do envs+=("$e"); done < "$dir/env0"   # (bash 4.2 has no mapfile -d)
   local lp_old ll_old
   lp_old="$(_ood_slurm_get "$dir/env0" PATH)"; ll_old="$(_ood_slurm_get "$dir/env0" LD_LIBRARY_PATH)"
+  # That environment is this node's. A job may run on a node with another OS
+  # (the CentOS c nodes), where this node's Lmod paths do not exist: there
+  # ROOT/lib/ood-job-env.sh, run first in the job as its BASH_ENV, replaces
+  # what this node's profile set (OOD_JOB_ENV_VARS) with that node's login
+  # environment. On a node like this one it only hands over to OOD_JOB_BASH_ENV.
+  local jobenv=() os names="" n
+  if [[ -f "$root/lib/ood-job-env.sh" ]]; then
+    os="$(. /etc/os-release 2>/dev/null; echo "${ID:-}-${VERSION_ID:-}")"
+    for e in "${envs[@]}"; do
+      n="${e%%=*}"
+      case "$n" in HOME|USER|LOGNAME|SHELL|TERM|PWD|OLDPWD|SHLVL|_|SLURM_*|*[!A-Za-z0-9_]*) ;; *) names="$names $n" ;; esac
+    done
+    jobenv=("BASH_ENV=$root/lib/ood-job-env.sh" "OOD_JOB_BASH_ENV=$(_ood_slurm_get "$dir/env0" BASH_ENV)"
+            "OOD_JOB_ENV_OS=$os" "OOD_JOB_ENV_VARS=${names# } LD_LIBRARY_PATH")
+  fi
   {
     for e in "${envs[@]}"; do
-      case "$e" in PATH=*|LD_LIBRARY_PATH=*|SLURM_CONF=*) ;; *) printf '%s\0' "$e" ;; esac
+      case "$e" in
+        PATH=*|LD_LIBRARY_PATH=*|SLURM_CONF=*) ;;
+        BASH_ENV=*) if [[ ${#jobenv[@]} -eq 0 ]]; then printf '%s\0' "$e"; fi ;;
+        *) printf '%s\0' "$e" ;;
+      esac
     done
     local np="$bindir" l
     for l in $(tr ':' ' ' <<< "$lp_old"); do [[ ":$np:" != *":$l:"* ]] && np="$np:$l"; done
     printf '%s\0' "PATH=$np" "SLURM_CONF=$conf"
     printf '%s\0' "LD_LIBRARY_PATH=$joblibs"
+    if [[ ${#jobenv[@]} -gt 0 ]]; then printf '%s\0' "${jobenv[@]}"; fi
   } > "$dir/env0.new" && mv "$dir/env0.new" "$dir/env0"
 
   # What the image has: users, groups, libmunge, glibc.
@@ -283,7 +305,10 @@ for ((_i = 1; _i <= \$#; _i++)); do
     [[ "\$_n" =~ ^[A-Za-z_][A-Za-z0-9_]*\$ && "\$_n" != ALL && "\$_n" != NONE && "\$_n" != NIL && -n "\${!_n+x}" ]] && _ood_keep+=("\$_n=\${!_n}")
   done
 done
-exec env -i "\${_ood_env[@]}" "\${_ood_keep[@]}" "$bindir/$cmd" "\$@"
+# (ood-job-env.sh keeps these as they are, on any node.)
+_ood_kn=""
+for _kv in "\${_ood_keep[@]}"; do _ood_kn="\$_ood_kn \${_kv%%=*}"; done
+exec env -i "\${_ood_env[@]}" "\${_ood_keep[@]}" OOD_JOB_ENV_KEEP="\${_ood_kn# }" "$bindir/$cmd" "\$@"
 EOF
     chmod 755 "$dir/bin/$cmd"
   done
