@@ -277,7 +277,11 @@ def slurm_check(app, image):
     except RuntimeError:
         return {}, 'echo "ood-slurm: not in this ref"\n'
     return {"ood_slurm.sh": helper}, f"""module load singularity >/dev/null 2>&1
-( source ./ood_slurm.sh; ood_slurm_setup "{image}" "$PWD/slurmcheck" >/dev/null; ood_slurm_selftest "{image}" ) 2>&1 | tail -1
+# An empty user config: singularity warns about ~/.singularity/remote.yaml when
+# the home keeps it at mode 700 (the Isilon homes do), and the self-test reads
+# that warning as the start of its result.
+( export SINGULARITY_CONFIGDIR="$PWD/singularity-config"; mkdir -p "$SINGULARITY_CONFIGDIR"
+  source ./ood_slurm.sh; ood_slurm_setup "{image}" "$PWD/slurmcheck" >/dev/null; ood_slurm_selftest "{image}" ) 2>&1 | tail -1
 """
 
 
@@ -287,7 +291,9 @@ SLURM_OK = re.compile(r"^ood-slurm: (ok|disabled|not in this ref)", re.M)
 SBATCH_HEAD = """#!/bin/bash
 #SBATCH -c 2
 #SBATCH --mem=8G
-cd "$SLURM_SUBMIT_DIR"
+# Through the home path: Slurm gives the physical one (/ijc/... behind a home
+# link), which the containers don't see; they mount the home.
+cd "$HOME/${SLURM_SUBMIT_DIR##*/}" 2>/dev/null || cd "$SLURM_SUBMIT_DIR"
 echo "node=$(hostname)"
 # OOD's job environment provides the module function to the app scripts.
 source /etc/profile.d/lmod.sh; [[ $(type -t module) == "function" ]] && export -f module
@@ -750,7 +756,7 @@ python3 ./probe.py "$port" "$host" "$password"
 pkill -u "$USER" -f "port=${port}"; kill $pid 2>/dev/null; wait
 """ % ((m.group(1),) * 6)
         if gpu:
-            sbatch = sbatch.replace("cd \"$SLURM_SUBMIT_DIR\"\n", "cd \"$SLURM_SUBMIT_DIR\"\nexport TEST_GPU=1\n", 1)
+            sbatch = sbatch.replace('echo "node=$(hostname)"\n', 'export TEST_GPU=1\necho "node=$(hostname)"\n', 1)
         job, out = poc_job(f"jupyter_{slug(key)}", {"script.sh": script, "probe.py": HERE / "probes/jupyter.py",
                                                       "scverse.py": HERE / "probes/scverse.py",
                                                       "usersite.py": HERE / "probes/usersite.py", **sfiles}, sbatch,
