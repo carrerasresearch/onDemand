@@ -277,7 +277,11 @@ def slurm_check(app, image):
     except RuntimeError:
         return {}, 'echo "ood-slurm: not in this ref"\n'
     return {"ood_slurm.sh": helper}, f"""module load singularity >/dev/null 2>&1
-( source ./ood_slurm.sh; ood_slurm_setup "{image}" "$PWD/slurmcheck" >/dev/null; ood_slurm_selftest "{image}" ) 2>&1 | tail -1
+# An empty user config: singularity warns about ~/.singularity/remote.yaml when
+# the home keeps it at mode 700 (the Isilon homes do), and the self-test reads
+# that warning as the start of its result.
+( export SINGULARITY_CONFIGDIR="$PWD/singularity-config"; mkdir -p "$SINGULARITY_CONFIGDIR"
+  source ./ood_slurm.sh; ood_slurm_setup "{image}" "$PWD/slurmcheck" >/dev/null; ood_slurm_selftest "{image}" ) 2>&1 | tail -1
 """
 
 
