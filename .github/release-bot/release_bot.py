@@ -287,7 +287,9 @@ SLURM_OK = re.compile(r"^ood-slurm: (ok|disabled|not in this ref)", re.M)
 SBATCH_HEAD = """#!/bin/bash
 #SBATCH -c 2
 #SBATCH --mem=8G
-cd "$SLURM_SUBMIT_DIR"
+# Through the home path: Slurm gives the physical one (/ijc/... behind a home
+# link), which the containers don't see; they mount the home.
+cd "$HOME/${SLURM_SUBMIT_DIR##*/}" 2>/dev/null || cd "$SLURM_SUBMIT_DIR"
 echo "node=$(hostname)"
 # OOD's job environment provides the module function to the app scripts.
 source /etc/profile.d/lmod.sh; [[ $(type -t module) == "function" ]] && export -f module
@@ -750,7 +752,7 @@ python3 ./probe.py "$port" "$host" "$password"
 pkill -u "$USER" -f "port=${port}"; kill $pid 2>/dev/null; wait
 """ % ((m.group(1),) * 6)
         if gpu:
-            sbatch = sbatch.replace("cd \"$SLURM_SUBMIT_DIR\"\n", "cd \"$SLURM_SUBMIT_DIR\"\nexport TEST_GPU=1\n", 1)
+            sbatch = sbatch.replace('echo "node=$(hostname)"\n', 'export TEST_GPU=1\necho "node=$(hostname)"\n', 1)
         job, out = poc_job(f"jupyter_{slug(key)}", {"script.sh": script, "probe.py": HERE / "probes/jupyter.py",
                                                       "scverse.py": HERE / "probes/scverse.py",
                                                       "usersite.py": HERE / "probes/usersite.py", **sfiles}, sbatch,
